@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import BrandLogo from "../../BrandLogo";
 
 export default function AdminLoginPage() {
   const [role, setRole] = useState("super_admin");
@@ -46,9 +47,7 @@ export default function AdminLoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-[#f3f5f4] px-5 py-12 text-[#172b27]">
       <section className="w-full max-w-md border border-[#d6dfda] bg-white px-8 py-10 shadow-[0_18px_60px_rgba(23,43,39,0.08)] sm:px-10">
         <div className="mb-9 border-b border-[#e5ebe7] pb-6">
-          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-[#55766a]">
-            Keys Inc. Attendance
-          </p>
+          <BrandLogo className="mb-6 h-auto w-[230px] sm:w-[252px]" />
           <h1 className="text-3xl font-semibold tracking-tight">Attendance sign in</h1>
           <p className="mt-2 text-sm text-[#64756e]">Sign in with your department or course representative account.</p>
         </div>

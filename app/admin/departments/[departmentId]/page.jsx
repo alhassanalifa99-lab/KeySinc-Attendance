@@ -2,6 +2,7 @@
 
 import { use, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import BrandLogo from "../../../BrandLogo";
 
 async function requestJson(url, options = {}) {
   const response = await fetch(url, {
@@ -103,11 +104,7 @@ export default function DepartmentPage({ params }) {
       <header className="border-b border-[#dce4df] bg-white">
         <div className="mx-auto flex min-h-[72px] max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
           <div className="flex items-center gap-3">
-            <span className="grid size-9 place-items-center bg-[#245c4b] text-sm font-bold text-white">K</span>
-            <div>
-              <p className="text-sm font-semibold">Keys Inc.</p>
-              <p className="text-xs text-[#6b7a74]">Department attendance</p>
-            </div>
+            <BrandLogo className="h-10 w-auto max-w-[55vw]" />
           </div>
           <button type="button" onClick={signOut} className="min-h-10 border border-[#cbd6d0] px-4 text-sm font-medium hover:bg-[#f4f7f5]">Sign out</button>
         </div>

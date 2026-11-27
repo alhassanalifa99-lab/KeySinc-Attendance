@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { use } from "react";
+import BrandLogo from "../../../BrandLogo";
 import DepartmentTools from "../../DepartmentTools";
 
 async function loadSessionData(cohortId) {
@@ -250,11 +251,7 @@ export default function CohortWorkspacePage({ params }) {
       <header className="border-b border-[#dce4df] bg-white">
         <div className="mx-auto flex min-h-[72px] max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
           <div className="flex items-center gap-3">
-            <span className="grid size-9 place-items-center bg-[#245c4b] text-sm font-bold text-white">K</span>
-            <div>
-              <p className="text-sm font-semibold">Keys Inc.</p>
-              <p className="text-xs text-[#6b7a74]">Attendance administration</p>
-            </div>
+            <BrandLogo className="h-10 w-auto max-w-[55vw]" />
           </div>
           <button
             type="button"

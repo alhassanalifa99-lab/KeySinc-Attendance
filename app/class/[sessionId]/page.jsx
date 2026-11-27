@@ -1,6 +1,7 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
+import BrandLogo from "../../BrandLogo";
 
 function formatSignedAt(value) {
   return new Intl.DateTimeFormat(undefined, {
@@ -88,7 +89,7 @@ export default function StudentSignInPage({ params }) {
     <main className="flex min-h-screen items-center justify-center bg-[#f3f5f4] px-5 py-10 text-[#172b27]">
       <section className="w-full max-w-lg border border-[#d6dfda] bg-white px-7 py-9 shadow-[0_18px_60px_rgba(23,43,39,0.08)] sm:px-10">
         <header className="mb-8 border-b border-[#e5ebe7] pb-6">
-          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-[#55766a]">Keys Inc. Attendance</p>
+          <BrandLogo className="mb-6 h-auto w-[230px] sm:w-[270px]" />
           <h1 className="text-3xl font-semibold tracking-tight">Class sign-in</h1>
           <p className="mt-2 text-sm text-[#64756e]">Enter your student index number to record attendance.</p>
           {sessionInfo && (
@@ -151,6 +152,9 @@ export default function StudentSignInPage({ params }) {
             </button>
           </form>
         )}
+        <footer className="mt-8 border-t border-[#edf1ee] pt-4 text-center text-xs text-[#89978f]">
+          Powered by KeySinc Solutions
+        </footer>
       </section>
     </main>
   );
