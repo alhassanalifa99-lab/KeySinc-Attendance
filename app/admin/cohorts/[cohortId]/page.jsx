@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { use } from "react";
 import BrandLogo from "../../../BrandLogo";
+import EvaluationTools from "../../EvaluationTools";
 import DepartmentTools from "../../DepartmentTools";
 
 async function loadSessionData(cohortId) {
@@ -275,7 +276,13 @@ export default function CohortWorkspacePage({ params }) {
             )}
             <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{selectedCohort?.name ?? "Level workspace"}</h1>
             <p className="mt-2 text-sm text-[#64756e]">
-              {data?.auth?.role === "course_rep" ? "Course representative" : data?.auth?.role === "department_admin" ? "Department admin" : "Super admin"}
+              {data?.auth?.role === "course_rep"
+                ? "Course Rep"
+                : data?.auth?.role === "department_admin"
+                  ? "Department / HOD"
+                  : data?.auth?.role === "faculty_admin"
+                    ? "Faculty / Dean"
+                    : "Admin"}
               {" · "}Timetable and session times use Africa/Accra.
             </p>
           </div>
@@ -305,6 +312,7 @@ export default function CohortWorkspacePage({ params }) {
             ["courses", "Courses"],
             ["roster", "Student Roster"],
             ...(data?.auth?.role === "course_rep" ? [] : [["reps", "Course Reps"]]),
+            ["evaluations", "Evaluations"],
           ].map(([id, label]) => (
             <button
               key={id}
@@ -432,7 +440,11 @@ export default function CohortWorkspacePage({ params }) {
           </div>
         </section>}
 
-        {activeTab !== "sessions" && (
+        {activeTab === "evaluations" && data && (
+          <EvaluationTools auth={data.auth} cohortId={cohortId} courses={courses} cohortIsActive={cohortIsActive} />
+        )}
+
+        {activeTab !== "sessions" && activeTab !== "evaluations" && (
           <DepartmentTools
             key={`${cohortId}:${activeTab}:${selectedCohort?.program_code ?? ""}:${selectedCohort?.entry_year ?? ""}`}
             auth={data?.auth}

@@ -1,11 +1,24 @@
 -- =====================================================================
 -- KeySinc Attendance — Neon PostgreSQL schema
--- Safe to re-run. Apply migrations/001_department_cohorts.sql and then
--- migrations/002_departments.sql to seed and assign the initial HRM department.
+-- Safe to re-run. Apply migrations/001_department_cohorts.sql,
+-- migrations/002_departments.sql, migrations/003_uds_faculties_and_evaluations.sql,
+-- then migrations/004_student_status_and_promotion.sql.
 -- =====================================================================
+
+CREATE TABLE IF NOT EXISTS faculties (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  campus TEXT NOT NULL DEFAULT 'City Campus',
+  login_username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS departments (
   id SERIAL PRIMARY KEY,
+  faculty_id INTEGER REFERENCES faculties(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   code TEXT NOT NULL UNIQUE,
   login_username TEXT NOT NULL UNIQUE,
@@ -13,6 +26,8 @@ CREATE TABLE IF NOT EXISTS departments (
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE departments ADD COLUMN IF NOT EXISTS faculty_id INTEGER REFERENCES faculties(id) ON DELETE CASCADE;
 
 CREATE TABLE IF NOT EXISTS cohorts (
   id          SERIAL PRIMARY KEY,
@@ -35,6 +50,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS cohorts_department_program_level_stream_year_u
 
 CREATE TABLE IF NOT EXISTS department_login_attempts (
   login_username TEXT PRIMARY KEY REFERENCES departments(login_username) ON DELETE CASCADE ON UPDATE CASCADE,
+  failed_attempts SMALLINT NOT NULL DEFAULT 0 CHECK (failed_attempts BETWEEN 0 AND 5),
+  window_started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  locked_until TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS faculty_login_attempts (
+  login_username TEXT PRIMARY KEY REFERENCES faculties(login_username) ON DELETE CASCADE ON UPDATE CASCADE,
   failed_attempts SMALLINT NOT NULL DEFAULT 0 CHECK (failed_attempts BETWEEN 0 AND 5),
   window_started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   locked_until TIMESTAMPTZ
@@ -81,10 +103,35 @@ CREATE TABLE IF NOT EXISTS students (
   id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   index_number TEXT NOT NULL UNIQUE,
   full_name    TEXT NOT NULL,
-  cohort_id    INTEGER REFERENCES cohorts(id) ON DELETE SET NULL
+  cohort_id    INTEGER REFERENCES cohorts(id) ON DELETE SET NULL,
+  status       TEXT NOT NULL DEFAULT 'active',
+  status_note  TEXT,
+  status_updated_at TIMESTAMPTZ,
+  CONSTRAINT students_status_valid
+    CHECK (status IN ('active', 'withheld', 'deferred', 'dropped', 'graduated'))
 );
 
 ALTER TABLE students ADD COLUMN IF NOT EXISTS cohort_id INTEGER REFERENCES cohorts(id) ON DELETE SET NULL;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE students ADD COLUMN IF NOT EXISTS status_note TEXT;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMPTZ;
+UPDATE students SET status = 'active'
+ WHERE status IS NULL OR status NOT IN ('active', 'withheld', 'deferred', 'dropped', 'graduated');
+ALTER TABLE students ALTER COLUMN status SET DEFAULT 'active';
+ALTER TABLE students ALTER COLUMN status SET NOT NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'students_status_valid'
+       AND conrelid = 'students'::regclass
+  ) THEN
+    ALTER TABLE students ADD CONSTRAINT students_status_valid
+      CHECK (status IN ('active', 'withheld', 'deferred', 'dropped', 'graduated'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_students_cohort_status
+  ON students (cohort_id, status);
 
 CREATE TABLE IF NOT EXISTS sessions (
   id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -124,6 +171,49 @@ CREATE UNIQUE INDEX IF NOT EXISTS attendance_unique_device
   ON attendance_logs (session_id, device_fingerprint);
 CREATE INDEX IF NOT EXISTS idx_attendance_session_signed
   ON attendance_logs (session_id, signed_at);
+
+CREATE TABLE IF NOT EXISTS evaluation_windows (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  department_id INTEGER NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+  cohort_id INTEGER NOT NULL REFERENCES cohorts(id) ON DELETE CASCADE,
+  course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  lecturer_name TEXT NOT NULL,
+  title TEXT NOT NULL,
+  min_attendance INTEGER NOT NULL DEFAULT 0 CHECK (min_attendance >= 0),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_evaluation_windows_cohort_created
+  ON evaluation_windows (cohort_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_evaluation_windows_department_created
+  ON evaluation_windows (department_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS evaluation_receipts (
+  id SERIAL PRIMARY KEY,
+  window_id UUID NOT NULL REFERENCES evaluation_windows(id) ON DELETE CASCADE,
+  receipt_hash TEXT NOT NULL,
+  device_fingerprint TEXT NOT NULL,
+  submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT evaluation_receipts_window_hash_unique UNIQUE (window_id, receipt_hash),
+  CONSTRAINT evaluation_receipts_window_device_unique UNIQUE (window_id, device_fingerprint)
+);
+
+CREATE TABLE IF NOT EXISTS lecturer_evaluations (
+  id SERIAL PRIMARY KEY,
+  window_id UUID NOT NULL REFERENCES evaluation_windows(id) ON DELETE CASCADE,
+  clarity_score SMALLINT NOT NULL CHECK (clarity_score BETWEEN 1 AND 5),
+  punctuality_score SMALLINT NOT NULL CHECK (punctuality_score BETWEEN 1 AND 5),
+  materials_score SMALLINT NOT NULL CHECK (materials_score BETWEEN 1 AND 5),
+  engagement_score SMALLINT NOT NULL CHECK (engagement_score BETWEEN 1 AND 5),
+  fairness_score SMALLINT NOT NULL CHECK (fairness_score BETWEEN 1 AND 5),
+  comment TEXT,
+  submitted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_lecturer_evaluations_window_submitted
+  ON lecturer_evaluations (window_id, submitted_at DESC);
 
 -- Seed the existing timetable. Newly-managed courses are created for a cohort.
 INSERT INTO courses (course_code, course_name, venue, day_of_week, start_time, end_time)

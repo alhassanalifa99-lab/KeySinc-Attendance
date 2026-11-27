@@ -4,11 +4,21 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 The application supports departments and cohorts by program, level, stream, and entry year. On an existing single-class database, run [`migrations/001_department_cohorts.sql`](./migrations/001_department_cohorts.sql), then [`migrations/002_departments.sql`](./migrations/002_departments.sql) in the Neon SQL editor. These idempotent migrations preserve students, courses, sessions, and attendance records, create the initial **BSc HRM Level 300** cohort, and assign it to the **Human Resource Management** department.
 
-For a new database, run [`schema.sql`](./schema.sql), then both migrations above in order. The default department login is intentionally disabled until the Super Admin sets its username/password in the department account manager. Keep `DATABASE_URL`, `ADMIN_PASSWORD`, and `ADMIN_SESSION_SECRET` configured in local environment settings and Vercel; do not commit `.env` files.
+For a new database, run [`schema.sql`](./schema.sql), then migrations `001`–`004` in order. The default department login is intentionally disabled until the Admin sets its username/password in the department account manager. Keep `DATABASE_URL`, `ADMIN_PASSWORD`, and `ADMIN_SESSION_SECRET` configured in local environment settings and Vercel; do not commit `.env` files.
 
-The `/admin` Super Admin home lists department summary cards and manages each department's login credentials. Department administrators sign in with their department username/password and land on that department's levels. Course reps sign in with their student index number and PIN and land directly in their assigned cohort. Reps are scoped to that cohort and can manage its courses, roster, and attendance sessions. A rep's initial PIN and any reset PIN are shown only once in the workspace.
+The `/admin` Admin home lists UDS faculties and schools. Faculty / Dean accounts manage departments within their faculty; Department / HOD accounts manage their levels and cohorts. Course Reps sign in with their student index number and PIN and land directly in their assigned cohort. Reps are scoped to that cohort and can manage its courses, roster, and attendance sessions. A rep's initial PIN and any reset PIN are shown only once in the workspace.
 
 The roster generator creates entries with the index number as a temporary name. Use the paste importer to replace those names; it accepts comma-separated or tab-separated index/name rows. Attendance exports are available as CSV from each cohort dashboard and from individual past sessions.
+
+## UDS faculties and anonymous lecturer evaluations
+
+After migrations `001_department_cohorts.sql` and `002_departments.sql`, run [`migrations/003_uds_faculties_and_evaluations.sql`](./migrations/003_uds_faculties_and_evaluations.sql). It creates the default **School of Business / SOB / City Campus** faculty, assigns existing departments to it, and creates the evaluation tables without moving or deleting attendance or roster data. Set the initial faculty login credentials from the Admin faculty account screen before using the faculty login.
+
+The Admin manages faculties across City, Dungu, and Nyankpala campuses. Faculty / Dean accounts can manage only their own departments and download that faculty's UDS Quality Assurance report. Department / HOD and Course Rep accounts retain their respective scopes.
+
+Configure `EVALUATION_HASH_SECRET` as a separate long random secret in production. Evaluation submission uses HMAC-SHA256 of the evaluation window ID and normalized student index number solely for duplicate prevention. The original index number is not written to evaluation storage; lecturer score/comment rows are stored separately from hashed receipts. If `EVALUATION_HASH_SECRET` is unset, `ADMIN_PASSWORD` is used as the HMAC key.
+
+After migrations `001`–`003`, apply [`migrations/004_student_status_and_promotion.sql`](./migrations/004_student_status_and_promotion.sql). Student status defaults to `active`; only active students can sign attendance or submit evaluations. Admin, Faculty / Dean, and Department / HOD accounts can update roster status and promote a class. Active students move to the next level while withheld, deferred, and dropped students remain in their current cohort; promoting Level 400 graduates active students and archives the cohort. Course Rep access remains limited to its assigned cohort.
 
 ## Getting Started
 

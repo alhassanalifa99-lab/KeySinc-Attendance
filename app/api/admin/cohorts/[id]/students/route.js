@@ -10,22 +10,37 @@ export async function GET(request, { params }) {
   const access = await authorizeCohort(request, id);
   if (!access.authorized) return Response.json({ error: "Unauthorized." }, { status: 403 });
 
-  const search = new URL(request.url).searchParams.get("q")?.trim().slice(0, 100) ?? "";
+  const searchParams = new URL(request.url).searchParams;
+  const search = searchParams.get("q")?.trim().slice(0, 100) ?? "";
+  const status = searchParams.get("status") ?? "all";
+  const limitValue = searchParams.get("limit");
+  const limit = limitValue === null ? 100 : Number(limitValue);
+  if (!["all", "active", "withheld", "deferred", "dropped", "graduated"].includes(status)) {
+    return Response.json({ error: "Invalid student status filter." }, { status: 400 });
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 5000) {
+    return Response.json({ error: "Roster limit must be between 1 and 5,000." }, { status: 400 });
+  }
   const pattern = search ? `%${search}%` : "%";
+  const canViewStatusNote = access.session.role !== "course_rep";
   const [list, count] = await Promise.all([
     query(
-      `SELECT index_number, full_name
+      `SELECT id, index_number, full_name, status,
+              CASE WHEN $4::boolean THEN status_note ELSE NULL END AS status_note,
+              status_updated_at
          FROM students
-        WHERE cohort_id = $1 AND (index_number ILIKE $2 OR full_name ILIKE $2)
+        WHERE cohort_id = $1 AND ($2 = 'all' OR status = $2)
+          AND (index_number ILIKE $3 OR full_name ILIKE $3)
         ORDER BY index_number
-        LIMIT 100`,
-      [id, pattern],
+        LIMIT $5`,
+      [id, status, pattern, canViewStatusNote, limit],
     ),
     query(
       `SELECT COUNT(*)::int AS total
          FROM students
-        WHERE cohort_id = $1 AND (index_number ILIKE $2 OR full_name ILIKE $2)`,
-      [id, pattern],
+        WHERE cohort_id = $1 AND ($2 = 'all' OR status = $2)
+          AND (index_number ILIKE $3 OR full_name ILIKE $3)`,
+      [id, status, pattern],
     ),
   ]);
   return Response.json({
@@ -33,6 +48,120 @@ export async function GET(request, { params }) {
     total: count.rows[0].total,
     returned: list.rowCount,
   });
+}
+
+export async function PATCH(request, { params }) {
+  const { id } = await params;
+  if (!/^\d+$/.test(id)) return Response.json({ error: "Invalid cohort." }, { status: 400 });
+  const access = await authorizeCohort(request, id);
+  if (!access.authorized) return Response.json({ error: "Unauthorized." }, { status: 403 });
+  if (access.session.role === "course_rep") {
+    return Response.json({ error: "Only Admin, Faculty / Dean, or Department / HOD can manage academic status or transfer students." }, { status: 403 });
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json({ error: "Invalid request." }, { status: 400 });
+  }
+
+  const studentId = Number(body?.studentId);
+  const hasStatus = Object.prototype.hasOwnProperty.call(body ?? {}, "status");
+  const hasStatusNote = Object.prototype.hasOwnProperty.call(body ?? {}, "statusNote");
+  const hasTarget = body?.targetCohortId !== undefined && body.targetCohortId !== null && body.targetCohortId !== "";
+  const status = hasStatus ? body.status : undefined;
+  const statusNote = hasStatusNote ? String(body.statusNote ?? "").trim() : undefined;
+  const targetCohortId = hasTarget ? Number(body.targetCohortId) : null;
+
+  if (!Number.isSafeInteger(studentId) || studentId < 1) {
+    return Response.json({ error: "Select a valid student." }, { status: 400 });
+  }
+  if (hasStatus && !["active", "withheld", "deferred", "dropped"].includes(status)) {
+    return Response.json({ error: "Choose Active, Withheld, Deferred, or Dropped." }, { status: 400 });
+  }
+  if (hasStatusNote && (typeof body.statusNote !== "string" || statusNote.length > 500)) {
+    return Response.json({ error: "Status notes must be 500 characters or fewer." }, { status: 400 });
+  }
+  if (hasTarget && (!Number.isSafeInteger(targetCohortId) || targetCohortId < 1)) {
+    return Response.json({ error: "Select a valid target cohort." }, { status: 400 });
+  }
+  if (!hasStatus && !hasStatusNote && !hasTarget) {
+    return Response.json({ error: "Provide a status, note, or target cohort change." }, { status: 400 });
+  }
+
+  try {
+    const updatedStudent = await withTransaction(async (client) => {
+      const sourceResult = await client.query(
+        "SELECT department_id, level, is_active FROM cohorts WHERE id = $1 FOR UPDATE",
+        [id],
+      );
+      if (!sourceResult.rowCount || !sourceResult.rows[0].is_active) {
+        const error = new Error("Archived cohorts are read-only.");
+        error.code = "COHORT_READ_ONLY";
+        throw error;
+      }
+
+      const studentResult = await client.query(
+        "SELECT id, status FROM students WHERE id = $1 AND cohort_id = $2 FOR UPDATE",
+        [studentId, id],
+      );
+      if (!studentResult.rowCount) {
+        const error = new Error("Student not found in this cohort.");
+        error.code = "STUDENT_NOT_FOUND";
+        throw error;
+      }
+
+      const currentStatus = studentResult.rows[0].status;
+      const nextStatus = status ?? currentStatus;
+      if (currentStatus === "graduated" && hasStatus) {
+        const error = new Error("Graduated students cannot be changed through roster controls.");
+        error.code = "STUDENT_ALREADY_GRADUATED";
+        throw error;
+      }
+
+      let nextCohortId = null;
+      if (hasTarget) {
+        if (nextStatus !== "active" || currentStatus === "graduated") {
+          const error = new Error("Only cleared, active students can be transferred to another level.");
+          error.code = "STUDENT_NOT_CLEARED";
+          throw error;
+        }
+        const targetResult = await client.query(
+          `SELECT id, level
+             FROM cohorts
+            WHERE id = $1 AND department_id = $2 AND is_active = TRUE
+            FOR UPDATE`,
+          [targetCohortId, sourceResult.rows[0].department_id],
+        );
+        if (!targetResult.rowCount || Number(targetResult.rows[0].level) === Number(sourceResult.rows[0].level)) {
+          const error = new Error("Choose an active cohort in a different level of the same department.");
+          error.code = "INVALID_TARGET_COHORT";
+          throw error;
+        }
+        nextCohortId = targetCohortId;
+      }
+
+      const updateResult = await client.query(
+        `UPDATE students
+            SET status = $2,
+                status_note = CASE WHEN $3::boolean THEN $4::text ELSE status_note END,
+                status_updated_at = CASE WHEN $5::boolean THEN now() ELSE status_updated_at END,
+                cohort_id = COALESCE($6::integer, cohort_id)
+          WHERE id = $1 AND cohort_id = $7
+          RETURNING id, index_number, full_name, cohort_id, status, status_note, status_updated_at`,
+        [studentId, nextStatus, hasStatusNote, statusNote ?? null, hasStatus || hasStatusNote, nextCohortId, id],
+      );
+      return updateResult.rows[0];
+    });
+    return Response.json({ student: updatedStudent });
+  } catch (error) {
+    if (["COHORT_READ_ONLY", "STUDENT_NOT_FOUND", "STUDENT_ALREADY_GRADUATED", "STUDENT_NOT_CLEARED", "INVALID_TARGET_COHORT"].includes(error?.code)) {
+      const statusCode = error.code === "STUDENT_NOT_FOUND" ? 404 : error.code === "COHORT_READ_ONLY" ? 409 : 400;
+      return Response.json({ error: error.message }, { status: statusCode });
+    }
+    throw error;
+  }
 }
 
 function parsePastedRows(text) {

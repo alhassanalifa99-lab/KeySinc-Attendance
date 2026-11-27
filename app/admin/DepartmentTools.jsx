@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import CohortPromotion from "./CohortPromotion";
 
 const fieldClass = "mt-1 h-11 w-full border border-[#bdcbc4] bg-white px-3 text-sm";
 const buttonClass = "min-h-10 bg-[#245c4b] px-4 text-sm font-semibold text-white disabled:opacity-60";
@@ -8,6 +9,20 @@ const weekdays = [
   ["1", "Monday"], ["2", "Tuesday"], ["3", "Wednesday"], ["4", "Thursday"],
   ["5", "Friday"], ["6", "Saturday"], ["7", "Sunday"],
 ];
+const statusNames = {
+  active: "Active",
+  withheld: "Withheld",
+  deferred: "Deferred",
+  dropped: "Dropped",
+  graduated: "Graduated",
+};
+const statusBadgeClasses = {
+  active: "bg-[#e8f2ed] text-[#245c4b]",
+  withheld: "bg-[#fff4df] text-[#77520e]",
+  deferred: "bg-[#edf1f8] text-[#3e5277]",
+  dropped: "bg-[#fff0ee] text-[#8f3029]",
+  graduated: "bg-[#eff2f0] text-[#52625b]",
+};
 const emptyCourse = {
   courseCode: "", courseName: "", venue: "", lecturerEmail: "",
   dayOfWeek: "1", startTime: "09:00", endTime: "11:00", isCombined: false,
@@ -40,6 +55,85 @@ function TextInput({ label, value, onChange, ...props }) {
   );
 }
 
+function StudentRosterRow({ student, edit, cohorts, cohort, canManageStatus, busy, onChange, onSave }) {
+  const current = edit ?? {
+    status: student.status,
+    statusNote: student.status_note ?? "",
+    targetCohortId: "",
+  };
+  const targets = cohorts.filter((item) =>
+    Number(item.department_id) === Number(cohort?.department_id) &&
+    Number(item.id) !== Number(cohort?.id) &&
+    Number(item.level) !== Number(cohort?.level) &&
+    item.is_active
+  );
+  const hasChanges = current.status !== student.status ||
+    current.statusNote !== (student.status_note ?? "") ||
+    Boolean(current.targetCohortId);
+  const isGraduated = student.status === "graduated";
+
+  return (
+    <div className="border-b border-[#edf1ee] px-3 py-3 last:border-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+        <span className="font-mono">{student.index_number}</span>
+        <span className="text-[#65756e]">{student.full_name}</span>
+        <span className={`ml-auto px-2 py-1 text-xs font-semibold ${statusBadgeClasses[student.status] ?? "bg-[#eff2f0] text-[#52625b]"}`}>
+          {statusNames[student.status] ?? student.status}
+        </span>
+      </div>
+      {canManageStatus && (
+        <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(130px,0.8fr)_minmax(180px,1.3fr)_minmax(180px,1.3fr)_auto]">
+          <select
+            aria-label={`Academic status for ${student.index_number}`}
+            value={current.status}
+            disabled={busy || isGraduated}
+            onChange={(event) => onChange({
+              status: event.target.value,
+              targetCohortId: event.target.value === "active" ? current.targetCohortId : "",
+            })}
+            className="h-10 border border-[#bdcbc4] bg-white px-2 text-sm disabled:bg-[#f3f5f4]"
+          >
+            {isGraduated && <option value="graduated">Graduated</option>}
+            <option value="active">Active</option>
+            <option value="withheld">Withheld</option>
+            <option value="deferred">Deferred</option>
+            <option value="dropped">Dropped</option>
+          </select>
+          <input
+            aria-label={`Status note for ${student.index_number}`}
+            value={current.statusNote}
+            onChange={(event) => onChange({ statusNote: event.target.value })}
+            maxLength={500}
+            placeholder="Optional status note"
+            disabled={busy || isGraduated}
+            className="h-10 border border-[#bdcbc4] px-2 text-sm disabled:bg-[#f3f5f4]"
+          />
+          <select
+            aria-label={`Transfer ${student.index_number} to another level`}
+            value={current.targetCohortId}
+            disabled={busy || current.status !== "active" || isGraduated}
+            onChange={(event) => onChange({ targetCohortId: event.target.value })}
+            className="h-10 border border-[#bdcbc4] bg-white px-2 text-sm disabled:bg-[#f3f5f4]"
+          >
+            <option value="">No level transfer</option>
+            {targets.map((target) => (
+              <option key={target.id} value={target.id}>{target.name}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={busy || !hasChanges || isGraduated}
+            onClick={onSave}
+            className="min-h-10 border border-[#bdcbc4] px-3 text-sm font-medium disabled:opacity-50"
+          >
+            Save
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function DepartmentTools({
   auth,
   cohorts,
@@ -52,6 +146,7 @@ export default function DepartmentTools({
   const cohortIsActive = cohort?.is_active !== false;
   const canManage = cohortIsActive;
   const canManageReps = auth?.role !== "course_rep" && cohortIsActive;
+  const canManageStudentStatus = ["super_admin", "faculty_admin", "department_admin"].includes(auth?.role);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,6 +161,9 @@ export default function DepartmentTools({
   const [manualStudent, setManualStudent] = useState({ indexNumber: "", fullName: "" });
   const [roster, setRoster] = useState({ students: [], total: 0 });
   const [rosterSearch, setRosterSearch] = useState("");
+  const [rosterStatus, setRosterStatus] = useState("all");
+  const [rosterEdits, setRosterEdits] = useState({});
+  const [promotionOpen, setPromotionOpen] = useState(false);
   const [courseForm, setCourseForm] = useState(emptyCourse);
   const [editingCourseId, setEditingCourseId] = useState("");
   const [repData, setRepData] = useState({ cohortId: "", reps: [] });
@@ -74,11 +172,16 @@ export default function DepartmentTools({
   const cohortId = String(selectedCohortId);
   const reps = repData.cohortId === cohortId ? repData.reps : [];
 
+  const loadRoster = useCallback(async (limit = 100, status = rosterStatus, search = rosterSearch) => {
+    const params = new URLSearchParams({ limit: String(limit), status });
+    if (search) params.set("q", search);
+    return sendJson(`/api/admin/cohorts/${cohortId}/students?${params}`);
+  }, [cohortId, rosterSearch, rosterStatus]);
+
   useEffect(() => {
     if (activeTab !== "roster" || !cohortId) return;
     let cancelled = false;
-    const suffix = rosterSearch ? `?q=${encodeURIComponent(rosterSearch)}` : "";
-    sendJson(`/api/admin/cohorts/${cohortId}/students${suffix}`)
+    loadRoster()
       .then((body) => {
         if (!cancelled) setRoster({ students: body.students, total: body.total });
       })
@@ -88,7 +191,7 @@ export default function DepartmentTools({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, cohortId, rosterSearch]);
+  }, [activeTab, cohortId, loadRoster]);
 
   useEffect(() => {
     if (activeTab !== "reps" || !cohortId || auth?.role === "course_rep") return;
@@ -127,13 +230,52 @@ export default function DepartmentTools({
         method: "POST",
         body: JSON.stringify({ mode, ...values }),
       });
-      const suffix = rosterSearch ? `?q=${encodeURIComponent(rosterSearch)}` : "";
-      const latest = await sendJson(`/api/admin/cohorts/${cohortId}/students${suffix}`);
+      const latest = await loadRoster();
       setRoster({ students: latest.students, total: latest.total });
       if (mode === "paste") setPasteText("");
       if (mode === "manual") setManualStudent({ indexNumber: "", fullName: "" });
       return `Processed ${result.processed} entries; ${result.changed} added or updated, ${result.skipped} unchanged.`;
     }, false);
+  }
+
+  async function saveStudent(student) {
+    const edit = rosterEdits[student.id] ?? {
+      status: student.status,
+      statusNote: student.status_note ?? "",
+      targetCohortId: "",
+    };
+    await perform(async () => {
+      await sendJson(`/api/admin/cohorts/${cohortId}/students`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          studentId: student.id,
+          status: edit.status,
+          statusNote: edit.statusNote,
+          ...(edit.targetCohortId ? { targetCohortId: Number(edit.targetCohortId) } : {}),
+        }),
+      });
+      const latest = await loadRoster();
+      setRoster({ students: latest.students, total: latest.total });
+      setRosterEdits((current) => {
+        const next = { ...current };
+        delete next[student.id];
+        return next;
+      });
+      return edit.targetCohortId ? "Student transferred to the selected level." : "Student status updated.";
+    });
+  }
+
+  async function completePromotion(message) {
+    setPromotionOpen(false);
+    setNotice(message);
+    setError("");
+    try {
+      const latest = await loadRoster();
+      setRoster({ students: latest.students, total: latest.total });
+      await onRefresh();
+    } catch (refreshError) {
+      setError(`Promotion completed, but the roster refresh failed: ${refreshError.message}`);
+    }
   }
 
   async function saveCourse(event) {
@@ -168,7 +310,7 @@ export default function DepartmentTools({
       setRepForm({ fullName: "", indexNumber: "" });
       const latest = await sendJson(`/api/admin/cohorts/${cohortId}/reps`);
       setRepData({ cohortId, reps: latest.reps });
-      return "Course rep created.";
+      return "Course Rep created.";
     }, false);
   }
 
@@ -183,7 +325,7 @@ export default function DepartmentTools({
       }
       const latest = await sendJson(`/api/admin/cohorts/${cohortId}/reps`);
       setRepData({ cohortId, reps: latest.reps });
-      return body.isActive === false ? "Course rep deactivated." : body.isActive === true ? "Course rep reactivated." : "PIN reset.";
+      return body.isActive === false ? "Course Rep deactivated." : body.isActive === true ? "Course Rep reactivated." : "PIN reset.";
     }, false);
   }
 
@@ -253,20 +395,61 @@ export default function DepartmentTools({
                   <h2 className="text-xl font-semibold">Student roster ({roster.total})</h2>
                   <p className="mt-1 text-sm text-[#718078]">Showing up to 100 matching students.</p>
                 </div>
-                <input
-                  aria-label="Search roster"
-                  value={rosterSearch}
-                  onChange={(event) => setRosterSearch(event.target.value)}
-                  placeholder="Search index or name"
-                  className="h-10 border border-[#bdcbc4] px-3 text-sm"
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  {canManageStudentStatus && cohortIsActive && (
+                    <button type="button" onClick={() => setPromotionOpen(true)} className="min-h-10 bg-[#245c4b] px-4 text-sm font-semibold text-white">
+                      Promote Class
+                    </button>
+                  )}
+                  <input
+                    aria-label="Search roster"
+                    value={rosterSearch}
+                    onChange={(event) => setRosterSearch(event.target.value)}
+                    placeholder="Search index or name"
+                    className="h-10 border border-[#bdcbc4] px-3 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2" aria-label="Filter students by academic status">
+                {[
+                  ["all", "All"],
+                  ["active", "Active"],
+                  ["withheld", "Withheld"],
+                  ["deferred", "Deferred"],
+                  ["dropped", "Dropped"],
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={rosterStatus === value}
+                    onClick={() => setRosterStatus(value)}
+                    className={`min-h-9 border px-3 text-sm font-medium ${rosterStatus === value ? "border-[#245c4b] bg-[#245c4b] text-white" : "border-[#bdcbc4] text-[#41574e]"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
               <div className="mt-3 max-h-[32rem] overflow-auto border border-[#edf1ee]">
                 {roster.students.map((student) => (
-                  <div key={student.index_number} className="flex flex-wrap justify-between gap-2 border-b border-[#edf1ee] px-3 py-2 text-sm last:border-0">
-                    <span className="font-mono">{student.index_number}</span>
-                    <span className="text-[#65756e]">{student.full_name}</span>
-                  </div>
+                  <StudentRosterRow
+                    key={student.id}
+                    student={student}
+                    edit={rosterEdits[student.id]}
+                    cohorts={cohorts}
+                    cohort={cohort}
+                    canManageStatus={canManageStudentStatus && cohortIsActive}
+                    busy={busy}
+                    onChange={(changes) => setRosterEdits((current) => ({
+                      ...current,
+                      [student.id]: {
+                        status: current[student.id]?.status ?? student.status,
+                        statusNote: current[student.id]?.statusNote ?? student.status_note ?? "",
+                        targetCohortId: current[student.id]?.targetCohortId ?? "",
+                        ...changes,
+                      },
+                    }))}
+                    onSave={() => saveStudent(student)}
+                  />
                 ))}
                 {!roster.students.length && <p className="p-3 text-sm text-[#718078]">No students found for this cohort.</p>}
               </div>
@@ -363,10 +546,18 @@ export default function DepartmentTools({
           )}
         </section>
       )}
+      {promotionOpen && cohort && (
+        <CohortPromotion
+          cohort={cohort}
+          cohorts={cohorts}
+          onClose={() => setPromotionOpen(false)}
+          onComplete={completePromotion}
+        />
+      )}
 
       {activeTab === "reps" && auth?.role !== "course_rep" && (
         <section className={sectionClass}>
-          <h2 className="text-xl font-semibold">Course reps</h2>
+          <h2 className="text-xl font-semibold">Course Reps</h2>
           {canManageReps && (
             <form className={`${gridClass} mt-4`} onSubmit={saveRep}>
               <TextInput label="Rep full name" value={repForm.fullName} onChange={(event) => setRepForm({ ...repForm, fullName: event.target.value })} required />

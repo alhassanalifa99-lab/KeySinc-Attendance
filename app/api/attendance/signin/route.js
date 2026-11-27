@@ -61,7 +61,7 @@ export async function POST(request) {
           WHERE s.id = $1
        ),
        student_data AS MATERIALIZED (
-         SELECT index_number, full_name, cohort_id
+         SELECT index_number, full_name, cohort_id, status
            FROM students
           WHERE index_number = $2
        ),
@@ -71,6 +71,7 @@ export async function POST(request) {
            FROM session_data s
            CROSS JOIN student_data st
           WHERE s.is_active = TRUE
+             AND st.status = 'active'
             AND (
               s.is_combined = TRUE
               OR (s.cohort_id IS NOT NULL AND st.cohort_id = s.cohort_id)
@@ -81,7 +82,7 @@ export async function POST(request) {
               s.is_active, s.cohort_id, s.cohort_name,
               s.course_name, s.venue, s.lecturer_email, s.is_combined,
               st.index_number IS NOT NULL AS student_exists,
-              st.full_name, st.cohort_id AS student_cohort_id,
+              st.full_name, st.cohort_id AS student_cohort_id, st.status AS student_status,
               ai.signed_at
          FROM (VALUES (1)) AS seed(value)
          LEFT JOIN session_data s ON TRUE
@@ -101,11 +102,19 @@ export async function POST(request) {
     if (!row.student_exists) {
       return fail(404, 'STUDENT_NOT_FOUND', 'Index number not found. Check it and try again.');
     }
+    if (row.student_status !== 'active') {
+      const status = row.student_status.charAt(0).toUpperCase() + row.student_status.slice(1);
+      return fail(
+        403,
+        'STUDENT_STATUS_INACTIVE',
+        `Your student status is currently marked as ${status}. Contact your Department / HOD.`,
+      );
+    }
     if (!row.is_combined && row.cohort_id == null) {
       return fail(
         409,
         'COHORT_NOT_CONFIGURED',
-        'This class session is not assigned to a cohort. Please contact the department administrator.',
+        'This class session is not assigned to a cohort. Please contact your Department / HOD.',
       );
     }
     if (!row.is_combined && Number(row.student_cohort_id) !== Number(row.cohort_id)) {

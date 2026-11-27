@@ -19,6 +19,7 @@ export default function DepartmentPage({ params }) {
   const router = useRouter();
   const [data, setData] = useState(null);
   const [authRole, setAuthRole] = useState("");
+  const [facultyId, setFacultyId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -41,6 +42,7 @@ export default function DepartmentPage({ params }) {
         if (cancelled) return;
         setData(departmentData);
         setAuthRole(accountData.role);
+        setFacultyId(accountData.facultyId ?? null);
         setForm((current) => ({
           ...current,
           programCode: departmentData.department.code,
@@ -113,11 +115,16 @@ export default function DepartmentPage({ params }) {
       <div className="mx-auto max-w-6xl px-5 py-9 sm:px-8 sm:py-12">
         <div className="mb-7">
           {authRole === "super_admin" && (
-            <a href="/admin" className="mb-4 inline-block text-sm font-medium text-[#245c4b] underline underline-offset-4">← All departments</a>
+            <a href="/admin" className="mb-4 inline-block text-sm font-medium text-[#245c4b] underline underline-offset-4">← All faculties</a>
+          )}
+          {authRole === "faculty_admin" && facultyId && (
+            <a href={`/admin/faculties/${facultyId}`} className="mb-4 inline-block text-sm font-medium text-[#245c4b] underline underline-offset-4">← Faculty / Dean overview</a>
           )}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-[#55766a]">
+                {authRole === "super_admin" ? "Admin" : authRole === "faculty_admin" ? "Faculty / Dean" : "Department / HOD"}
+                {" · "}
                 {data?.department.code ?? "Department"}
               </p>
               <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{data?.department.name ?? "Department levels"}</h1>

@@ -20,10 +20,22 @@ export async function GET(request) {
     )
     : auth.role === "department_admin"
       ? await query(
-        `SELECT id, department_id, name, program_code, level, stream, entry_year, is_active
-           FROM cohorts WHERE department_id = $1 ORDER BY is_active DESC, level, name`,
+        `SELECT c.id, c.department_id, c.name, c.program_code, c.level, c.stream, c.entry_year, c.is_active
+           FROM cohorts c
+           JOIN departments d ON d.id = c.department_id AND d.is_active = TRUE
+           JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
+          WHERE c.department_id = $1 ORDER BY c.is_active DESC, c.level, c.name`,
         [auth.departmentId],
       )
+      : auth.role === "faculty_admin"
+        ? await query(
+          `SELECT c.id, c.department_id, c.name, c.program_code, c.level, c.stream, c.entry_year, c.is_active
+             FROM cohorts c
+             JOIN departments d ON d.id = c.department_id AND d.is_active = TRUE
+             JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
+            WHERE d.faculty_id = $1 ORDER BY c.is_active DESC, c.level, c.name`,
+          [auth.facultyId],
+        )
     : await query(
       `SELECT id, department_id, name, program_code, level, stream, entry_year, is_active
          FROM cohorts WHERE id = $1 AND is_active = TRUE`,

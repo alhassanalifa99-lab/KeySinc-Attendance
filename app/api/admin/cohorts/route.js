@@ -24,9 +24,19 @@ export async function GET(request) {
         `SELECT c.id, c.department_id, c.name, c.program_code, c.level, c.stream, c.entry_year, c.is_active, c.created_at
            FROM cohorts c
            JOIN departments d ON d.id = c.department_id AND d.is_active = TRUE
+             JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
           WHERE c.department_id = $1 ORDER BY c.level, c.name`,
         [auth.departmentId],
       )
+      : auth.role === "faculty_admin"
+        ? await query(
+          `SELECT c.id, c.department_id, c.name, c.program_code, c.level, c.stream, c.entry_year, c.is_active, c.created_at
+             FROM cohorts c
+             JOIN departments d ON d.id = c.department_id AND d.is_active = TRUE
+             JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
+            WHERE f.id = $1 ORDER BY c.level, c.name`,
+          [auth.facultyId],
+        )
     : await query(
       `SELECT id, name, program_code, level, stream, entry_year, is_active, created_at
          FROM cohorts WHERE id = $1`,
@@ -63,13 +73,26 @@ export async function POST(request) {
     return Response.json({ error: "Enter a valid cohort name, program, level, stream, and entry year." }, { status: 400 });
   }
 
+  if (auth.role === "faculty_admin") {
+    const department = await query(
+      `SELECT 1 FROM departments d
+        JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
+       WHERE d.id = $1 AND f.id = $2 AND d.is_active = TRUE`,
+      [departmentId, auth.facultyId],
+    );
+    if (!department.rowCount) return Response.json({ error: "You cannot manage another faculty's department." }, { status: 403 });
+  }
+
   try {
     const result = await query(
       `INSERT INTO cohorts (department_id, name, program_code, level, stream, entry_year)
        SELECT d.id, $2, $3, $4, $5, $6
-         FROM departments d WHERE d.id = $1 AND d.is_active = TRUE
+        FROM departments d
+        JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
+       WHERE d.id = $1 AND d.is_active = TRUE
+           AND ($7::boolean OR d.faculty_id = $8)
        RETURNING id, department_id, name, program_code, level, stream, entry_year, is_active`,
-      [departmentId, name, programCode, level, stream, entryYear],
+      [departmentId, name, programCode, level, stream, entryYear, auth.role !== "faculty_admin", auth.facultyId ?? null],
     );
     if (!result.rowCount) return Response.json({ error: "Active department not found." }, { status: 404 });
     return Response.json({ cohort: result.rows[0] }, { status: 201 });
@@ -113,10 +136,20 @@ export async function PATCH(request) {
       `SELECT c.department_id
          FROM cohorts c
          JOIN departments d ON d.id = c.department_id AND d.is_active = TRUE
+         JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
         WHERE c.id = $1`,
       [id],
     )
-    : await query("SELECT department_id FROM cohorts WHERE id = $1", [id]);
+    : auth.role === "faculty_admin"
+      ? await query(
+        `SELECT c.department_id
+           FROM cohorts c
+           JOIN departments d ON d.id = c.department_id AND d.is_active = TRUE
+           JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
+          WHERE c.id = $1 AND f.id = $2`,
+        [id, auth.facultyId],
+      )
+      : await query("SELECT department_id FROM cohorts WHERE id = $1", [id]);
   if (!currentCohort.rowCount) return Response.json({ error: "Cohort not found." }, { status: 404 });
   if (
     auth.role === "department_admin" &&

@@ -98,7 +98,7 @@ export async function PATCH(request, { params }) {
         RETURNING id, full_name, index_number, is_active`,
       [repId, id, body.isActive],
     );
-    if (!result.rowCount) return Response.json({ error: "Course rep not found." }, { status: 404 });
+    if (!result.rowCount) return Response.json({ error: "Course Rep not found." }, { status: 404 });
     return Response.json({ rep: result.rows[0] });
   }
 
@@ -109,7 +109,7 @@ export async function PATCH(request, { params }) {
       RETURNING id, full_name, index_number, is_active`,
     [repId, id, await hashPin(pin)],
   );
-  if (!result.rowCount) return Response.json({ error: "Course rep not found." }, { status: 404 });
+  if (!result.rowCount) return Response.json({ error: "Course Rep not found." }, { status: 404 });
   await query("DELETE FROM course_rep_login_attempts WHERE index_number = $1", [result.rows[0].index_number]);
   return Response.json({ rep: result.rows[0], pin });
 }

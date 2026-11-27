@@ -4,6 +4,16 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import BrandLogo from "../BrandLogo";
 
+const emptyFaculty = {
+  name: "",
+  code: "",
+  campus: "City Campus",
+  loginUsername: "",
+  password: "",
+  isActive: true,
+};
+const campuses = ["City Campus", "Dungu Campus", "Nyankpala Campus"];
+
 async function requestJson(url, options = {}) {
   const response = await fetch(url, {
     ...options,
@@ -14,42 +24,26 @@ async function requestJson(url, options = {}) {
   return body;
 }
 
-const emptyDepartment = { name: "", code: "", loginUsername: "", password: "" };
-
 export default function AdminHomePage() {
   const router = useRouter();
-  const [departments, setDepartments] = useState([]);
-  const [role, setRole] = useState("");
+  const [faculties, setFaculties] = useState([]);
+  const [campus, setCampus] = useState("All campuses");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState("");
-  const [form, setForm] = useState(emptyDepartment);
-
-  async function loadDepartments() {
-    const result = await requestJson("/api/admin/departments", { cache: "no-store" });
-    setRole(result.role);
-    if (result.role === "department_admin") {
-      router.replace(`/admin/departments/${result.department.id}`);
-      return;
-    }
-    if (result.role === "course_rep") {
-      router.replace(`/admin/cohorts/${result.cohortId}`);
-      return;
-    }
-    setDepartments(result.departments ?? []);
-  }
+  const [form, setForm] = useState(emptyFaculty);
 
   useEffect(() => {
     let cancelled = false;
-    requestJson("/api/admin/departments", { cache: "no-store" })
+    requestJson("/api/admin/faculties", { cache: "no-store" })
       .then((result) => {
         if (cancelled) return;
-        setRole(result.role);
-        if (result.role === "department_admin") router.replace(`/admin/departments/${result.department.id}`);
+        if (result.role === "faculty_admin") router.replace(`/admin/faculties/${result.faculty.id}`);
+        else if (result.role === "department_admin") router.replace(`/admin/departments/${result.departmentId}`);
         else if (result.role === "course_rep") router.replace(`/admin/cohorts/${result.cohortId}`);
-        else setDepartments(result.departments ?? []);
+        else setFaculties(result.faculties ?? []);
       })
       .catch((loadError) => {
         if (!cancelled) setError(loadError.message);
@@ -64,28 +58,31 @@ export default function AdminHomePage() {
 
   function openCreate() {
     setEditingId("");
-    setForm(emptyDepartment);
+    setForm(emptyFaculty);
+    setError("");
     setModalOpen(true);
   }
 
-  function openEdit(department) {
-    setEditingId(String(department.id));
+  function openEdit(faculty) {
+    setEditingId(String(faculty.id));
     setForm({
-      name: department.name,
-      code: department.code,
-      loginUsername: department.login_username,
+      name: faculty.name,
+      code: faculty.code,
+      campus: faculty.campus,
+      loginUsername: faculty.login_username,
       password: "",
-      isActive: department.is_active,
+      isActive: faculty.is_active,
     });
+    setError("");
     setModalOpen(true);
   }
 
-  async function submitDepartment(event) {
+  async function submitFaculty(event) {
     event.preventDefault();
     setSaving(true);
     setError("");
     try {
-      await requestJson("/api/admin/departments", {
+      await requestJson("/api/admin/faculties", {
         method: editingId ? "PATCH" : "POST",
         body: JSON.stringify({
           ...form,
@@ -93,12 +90,11 @@ export default function AdminHomePage() {
           code: form.code.toUpperCase(),
           loginUsername: form.loginUsername.toLowerCase(),
           password: form.password || undefined,
-          isActive: form.isActive ?? true,
         }),
       });
       setModalOpen(false);
-      setForm(emptyDepartment);
-      await loadDepartments();
+      const result = await requestJson("/api/admin/faculties", { cache: "no-store" });
+      setFaculties(result.faculties ?? []);
     } catch (saveError) {
       setError(saveError.message);
     } finally {
@@ -116,13 +112,15 @@ export default function AdminHomePage() {
     }
   }
 
+  const visibleFaculties = campus === "All campuses"
+    ? faculties
+    : faculties.filter((faculty) => faculty.campus === campus);
+
   return (
     <main className="min-h-screen bg-[#f3f5f4] text-[#172b27]">
       <header className="border-b border-[#dce4df] bg-white">
         <div className="mx-auto flex min-h-[72px] max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-          <div className="flex items-center gap-3">
-            <BrandLogo className="h-10 w-auto max-w-[55vw]" />
-          </div>
+          <BrandLogo className="h-10 w-auto max-w-[55vw]" />
           <button type="button" onClick={signOut} className="min-h-10 border border-[#cbd6d0] px-4 text-sm font-medium hover:bg-[#f4f7f5]">
             Sign out
           </button>
@@ -132,56 +130,57 @@ export default function AdminHomePage() {
       <div className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-[#55766a]">Super admin</p>
-            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Departments</h1>
-            <p className="mt-2 text-sm text-[#64756e]">Choose a department to view its levels and cohorts.</p>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-[#55766a]">Admin · University for Development Studies</p>
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Faculties &amp; Schools</h1>
+            <p className="mt-2 text-sm text-[#64756e]">Choose a UDS faculty to view departments and quality assurance insights.</p>
           </div>
-          {role === "super_admin" && (
-            <button type="button" onClick={openCreate} className="min-h-11 bg-[#245c4b] px-5 text-sm font-semibold text-white">
-              + New Department
-            </button>
-          )}
+          <button type="button" onClick={openCreate} className="min-h-11 bg-[#245c4b] px-5 text-sm font-semibold text-white">
+            + New Faculty
+          </button>
+        </div>
+
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-[#718078]">{faculties.length} faculties and schools</p>
+          <label className="flex items-center gap-2 text-sm font-medium">
+            Campus
+            <select value={campus} onChange={(event) => setCampus(event.target.value)} className="h-10 border border-[#bdcbc4] bg-white px-3">
+              <option>All campuses</option>
+              {campuses.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </label>
         </div>
 
         {error && <p role="alert" className="mb-5 border-l-2 border-[#b63f36] bg-[#fff5f3] px-4 py-3 text-sm text-[#8f3029]">{error}</p>}
-
         {loading ? (
-          <p className="border border-[#d6dfda] bg-white px-5 py-6 text-sm text-[#718078]">Loading departments...</p>
-        ) : departments.length ? (
+          <p className="border border-[#d6dfda] bg-white px-5 py-6 text-sm text-[#718078]">Loading UDS faculties...</p>
+        ) : visibleFaculties.length ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {departments.map((department) => (
-              <article key={department.id} className="border border-[#d6dfda] bg-white p-6 transition hover:border-[#9cb4a8]">
-                <a href={`/admin/departments/${department.id}`} className="block rounded-sm outline-none focus:ring-2 focus:ring-[#245c4b]">
+            {visibleFaculties.map((faculty) => (
+              <article key={faculty.id} className="border border-[#d6dfda] bg-white p-6 transition hover:border-[#9cb4a8]">
+                <a href={`/admin/faculties/${faculty.id}`} className="block rounded-sm outline-none focus:ring-2 focus:ring-[#245c4b]">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#55766a]">{department.code}</p>
-                      <h2 className="mt-2 text-xl font-semibold">{department.name}</h2>
+                      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#55766a]">{faculty.code}</p>
+                      <h2 className="mt-2 text-xl font-semibold">{faculty.name}</h2>
                     </div>
-                    {!department.is_active && <span className="bg-[#eff2f0] px-2 py-1 text-xs text-[#718078]">Inactive</span>}
+                    {!faculty.is_active && <span className="bg-[#eff2f0] px-2 py-1 text-xs text-[#718078]">Inactive</span>}
                   </div>
-                  <div className="mt-6 grid grid-cols-2 gap-3 border-t border-[#edf1ee] pt-4">
-                    <div>
-                      <p className="text-xs text-[#718078]">Levels</p>
-                      <p className="mt-1 text-lg font-semibold">{department.level_count}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-[#718078]">Students</p>
-                      <p className="mt-1 text-lg font-semibold">{department.student_count}</p>
-                    </div>
+                  <span className="mt-4 inline-flex bg-[#e8f2ed] px-2.5 py-1 text-xs font-semibold text-[#245c4b]">{faculty.campus}</span>
+                  <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[#edf1ee] pt-4">
+                    <div><p className="text-xs text-[#718078]">Departments</p><p className="mt-1 text-lg font-semibold">{faculty.department_count}</p></div>
+                    <div><p className="text-xs text-[#718078]">Students</p><p className="mt-1 text-lg font-semibold">{faculty.student_count}</p></div>
                   </div>
                 </a>
-                {role === "super_admin" && (
-                  <button type="button" onClick={() => openEdit(department)} className="mt-4 text-sm font-medium text-[#245c4b] underline underline-offset-4">
-                    Manage department account
-                  </button>
-                )}
+                <button type="button" onClick={() => openEdit(faculty)} className="mt-4 text-sm font-medium text-[#245c4b] underline underline-offset-4">
+                  Manage Faculty / Dean account
+                </button>
               </article>
             ))}
           </div>
         ) : (
           <div className="border border-dashed border-[#bdcbc4] bg-white px-6 py-12 text-center">
-            <h2 className="text-lg font-semibold">No departments yet</h2>
-            <p className="mt-2 text-sm text-[#718078]">Create your first department to start organizing levels.</p>
+            <h2 className="text-lg font-semibold">{faculties.length ? "No faculties at this campus" : "No faculties configured"}</h2>
+            <p className="mt-2 text-sm text-[#718078]">Create or choose a faculty to organize UDS departments.</p>
           </div>
         )}
       </div>
@@ -190,39 +189,39 @@ export default function AdminHomePage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#10231fcc] p-4" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setModalOpen(false);
         }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="department-dialog-title" className="w-full max-w-lg border border-[#d6dfda] bg-white p-6 shadow-xl">
+          <section role="dialog" aria-modal="true" aria-labelledby="faculty-dialog-title" className="w-full max-w-lg border border-[#d6dfda] bg-white p-6 shadow-xl">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#55766a]">Department accounts</p>
-                <h2 id="department-dialog-title" className="mt-1 text-2xl font-semibold">{editingId ? "Manage department" : "New department"}</h2>
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#55766a]">Faculty / Dean accounts</p>
+                <h2 id="faculty-dialog-title" className="mt-1 text-2xl font-semibold">{editingId ? "Manage faculty" : "New faculty / school"}</h2>
               </div>
               <button type="button" aria-label="Close dialog" onClick={() => setModalOpen(false)} className="size-9 border border-[#bdcbc4] text-lg">×</button>
             </div>
-            <form className="space-y-4" onSubmit={submitDepartment}>
-              <label className="block text-sm font-medium">Department name
+            <form className="space-y-4" onSubmit={submitFaculty}>
+              <label className="block text-sm font-medium">Faculty / School name
                 <input required maxLength={120} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} className="mt-1 h-11 w-full border border-[#bdcbc4] px-3" />
               </label>
-              <label className="block text-sm font-medium">Department code
+              <label className="block text-sm font-medium">Faculty code
                 <input required minLength={2} maxLength={12} value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value.toUpperCase() })} className="mt-1 h-11 w-full border border-[#bdcbc4] px-3 uppercase" />
               </label>
-              <label className="block text-sm font-medium">Login username
+              <label className="block text-sm font-medium">Campus
+                <select value={form.campus} onChange={(event) => setForm({ ...form, campus: event.target.value })} className="mt-1 h-11 w-full border border-[#bdcbc4] bg-white px-3">
+                  {campuses.map((item) => <option key={item}>{item}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm font-medium">Faculty / Dean login username
                 <input required minLength={3} maxLength={40} autoComplete="username" value={form.loginUsername} onChange={(event) => setForm({ ...form, loginUsername: event.target.value.toLowerCase() })} className="mt-1 h-11 w-full border border-[#bdcbc4] px-3" />
               </label>
               <label className="block text-sm font-medium">{editingId ? "Set / reset password (optional)" : "Initial password"}
                 <input type="password" required={!editingId} minLength={12} maxLength={256} autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} className="mt-1 h-11 w-full border border-[#bdcbc4] px-3" />
                 <span className="mt-1 block text-xs font-normal text-[#718078]">At least 12 characters. Leave blank to keep the current password.</span>
               </label>
-              {editingId && (
-                <label className="flex items-center gap-2 text-sm font-medium">
-                  <input type="checkbox" checked={form.isActive} onChange={(event) => setForm({ ...form, isActive: event.target.checked })} />
-                  Account active
-                </label>
-              )}
+              {editingId && <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={form.isActive} onChange={(event) => setForm({ ...form, isActive: event.target.checked })} />Account active</label>}
               {error && <p role="alert" className="border-l-2 border-[#b63f36] bg-[#fff5f3] px-3 py-2 text-sm text-[#8f3029]">{error}</p>}
               <div className="flex justify-end gap-3 border-t border-[#edf1ee] pt-4">
                 <button type="button" onClick={() => setModalOpen(false)} className="min-h-10 border border-[#bdcbc4] px-4 text-sm">Cancel</button>
                 <button type="submit" disabled={saving} className="min-h-10 bg-[#245c4b] px-5 text-sm font-semibold text-white disabled:opacity-60">
-                  {saving ? "Saving..." : editingId ? "Save account" : "Create department"}
+                  {saving ? "Saving..." : editingId ? "Save faculty" : "Create faculty"}
                 </button>
               </div>
             </form>

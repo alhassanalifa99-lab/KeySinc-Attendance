@@ -56,6 +56,28 @@ async function consumeDepartmentLoginFailure(username) {
   );
 }
 
+async function consumeFacultyLoginFailure(username) {
+  await query(
+    `INSERT INTO faculty_login_attempts (login_username, failed_attempts)
+     VALUES ($1, 1)
+     ON CONFLICT (login_username) DO UPDATE SET
+       failed_attempts = CASE
+         WHEN faculty_login_attempts.window_started_at < now() - INTERVAL '15 minutes' THEN 1
+         ELSE LEAST(faculty_login_attempts.failed_attempts + 1, 5)
+       END,
+       window_started_at = CASE
+         WHEN faculty_login_attempts.window_started_at < now() - INTERVAL '15 minutes' THEN now()
+         ELSE faculty_login_attempts.window_started_at
+       END,
+       locked_until = CASE
+         WHEN faculty_login_attempts.window_started_at < now() - INTERVAL '15 minutes' THEN NULL
+         WHEN faculty_login_attempts.failed_attempts >= 4 THEN now() + INTERVAL '15 minutes'
+         ELSE NULL
+       END`,
+    [username],
+  );
+}
+
 async function passwordsMatch(candidate, configured) {
   const [candidateHash, configuredHash] = await Promise.all([
     crypto.subtle.digest("SHA-256", new TextEncoder().encode(candidate)),
@@ -82,6 +104,42 @@ export async function POST(request) {
   }
 
   if (typeof body?.password === "string" && body.password.length > 0) {
+    if (body.role === "faculty_admin") {
+      const username = String(body.username ?? "").trim().toLowerCase();
+      const password = body.password;
+      if (!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(username) || password.length > 256) {
+        return Response.json({ error: "Invalid username or password." }, { status: 400 });
+      }
+
+      const lock = await query(
+        `SELECT locked_until > now() AS is_locked
+           FROM faculty_login_attempts WHERE login_username = $1`,
+        [username],
+      );
+      if (lock.rows[0]?.is_locked) {
+        return Response.json({ error: "Invalid username or password." }, { status: 401 });
+      }
+
+      const result = await query(
+        `SELECT id, password_hash FROM faculties
+          WHERE login_username = $1 AND is_active = TRUE`,
+        [username],
+      );
+      if (!result.rowCount || !(await verifyPin(password, result.rows[0].password_hash))) {
+        if (result.rowCount) await consumeFacultyLoginFailure(username);
+        else await dummyPinCheck(password);
+        return Response.json({ error: "Invalid username or password." }, { status: 401 });
+      }
+
+      const facultyId = Number(result.rows[0].id);
+      await query("DELETE FROM faculty_login_attempts WHERE login_username = $1", [username]);
+      const token = await createAdminSessionToken({ role: "faculty_admin", facultyId });
+      return Response.json(
+        { success: true, role: "faculty_admin", redirectTo: `/admin/faculties/${facultyId}` },
+        { headers: { "Set-Cookie": adminSessionCookie(token) } },
+      );
+    }
+
     if (body.role === "department_admin") {
       const username = String(body.username ?? "").trim().toLowerCase();
       const password = body.password;
@@ -99,8 +157,9 @@ export async function POST(request) {
       }
 
       const result = await query(
-        `SELECT id, password_hash FROM departments
-          WHERE login_username = $1 AND is_active = TRUE`,
+        `SELECT d.id, d.password_hash FROM departments d
+          JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
+          WHERE d.login_username = $1 AND d.is_active = TRUE`,
         [username],
       );
       if (!result.rowCount || !(await verifyPin(password, result.rows[0].password_hash))) {
@@ -119,7 +178,7 @@ export async function POST(request) {
     }
 
     if (!configuredPassword) {
-      return Response.json({ error: "Super admin authentication is not configured." }, { status: 503 });
+      return Response.json({ error: "Admin authentication is not configured." }, { status: 503 });
     }
     if (!(await passwordsMatch(body.password, configuredPassword))) {
       return Response.json({ error: "Incorrect password." }, { status: 401 });
@@ -152,6 +211,7 @@ export async function POST(request) {
        FROM course_reps r
        JOIN cohorts c ON c.id = r.cohort_id
        JOIN departments d ON d.id = c.department_id AND d.is_active = TRUE
+       JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
       WHERE r.index_number = $1 AND r.is_active = TRUE AND c.is_active = TRUE`,
     [indexNumber],
   );

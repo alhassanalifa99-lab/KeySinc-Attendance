@@ -24,7 +24,7 @@ export default function AdminLoginPage() {
         body: JSON.stringify(
           role === "course_rep"
             ? { indexNumber, pin }
-            : { role, username: role === "department_admin" ? username : undefined, password },
+            : { role, username: ["faculty_admin", "department_admin"].includes(role) ? username : undefined, password },
         ),
       });
       const result = await response.json();
@@ -49,15 +49,16 @@ export default function AdminLoginPage() {
         <div className="mb-9 border-b border-[#e5ebe7] pb-6">
           <BrandLogo className="mb-6 h-auto w-[230px] sm:w-[252px]" />
           <h1 className="text-3xl font-semibold tracking-tight">Attendance sign in</h1>
-          <p className="mt-2 text-sm text-[#64756e]">Sign in with your department or course representative account.</p>
+          <p className="mt-2 text-sm text-[#64756e]">Sign in as an Admin, Faculty / Dean, Department / HOD, or Course Rep.</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
-          <div className="grid grid-cols-3 border border-[#bdcbc4] p-1">
+          <div className="grid grid-cols-2 gap-1 border border-[#bdcbc4] p-1 sm:grid-cols-4">
             {[
-              ["super_admin", "Super admin"],
-              ["department_admin", "Department"],
-              ["course_rep", "Course rep"],
+              ["super_admin", "Admin"],
+              ["faculty_admin", "Faculty / Dean"],
+              ["department_admin", "Department / HOD"],
+              ["course_rep", "Course Rep"],
             ].map(([value, label]) => (
               <button
                 key={value}
@@ -73,7 +74,7 @@ export default function AdminLoginPage() {
           {role === "course_rep" ? (
             <>
               <div>
-                <label htmlFor="rep-index" className="mb-2 block text-sm font-medium">Course rep index number</label>
+                <label htmlFor="rep-index" className="mb-2 block text-sm font-medium">Course Rep index number</label>
                 <input
                   id="rep-index"
                   name="indexNumber"
@@ -102,10 +103,10 @@ export default function AdminLoginPage() {
                 />
               </div>
             </>
-          ) : role === "department_admin" ? (
+          ) : role === "department_admin" || role === "faculty_admin" ? (
             <>
               <div>
-                <label htmlFor="department-username" className="mb-2 block text-sm font-medium">Department username</label>
+                <label htmlFor="department-username" className="mb-2 block text-sm font-medium">{role === "faculty_admin" ? "Faculty / Dean username" : "Department / HOD username"}</label>
                 <input
                   id="department-username"
                   name="username"
@@ -117,7 +118,7 @@ export default function AdminLoginPage() {
                 />
               </div>
               <div>
-                <label htmlFor="department-password" className="mb-2 block text-sm font-medium">Department password</label>
+                <label htmlFor="department-password" className="mb-2 block text-sm font-medium">{role === "faculty_admin" ? "Faculty / Dean password" : "Department / HOD password"}</label>
                 <input
                   id="department-password"
                   name="password"
@@ -132,7 +133,7 @@ export default function AdminLoginPage() {
             </>
           ) : (
             <div>
-              <label htmlFor="admin-password" className="mb-2 block text-sm font-medium">Password</label>
+              <label htmlFor="admin-password" className="mb-2 block text-sm font-medium">Admin password</label>
               <input
                 id="admin-password"
                 name="password"
