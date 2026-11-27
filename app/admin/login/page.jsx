@@ -3,7 +3,11 @@
 import { useState } from "react";
 
 export default function AdminLoginPage() {
+  const [role, setRole] = useState("super_admin");
   const [password, setPassword] = useState("");
+  const [username, setUsername] = useState("");
+  const [indexNumber, setIndexNumber] = useState("");
+  const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -16,7 +20,11 @@ export default function AdminLoginPage() {
       const response = await fetch("/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(
+          role === "course_rep"
+            ? { indexNumber, pin }
+            : { role, username: role === "department_admin" ? username : undefined, password },
+        ),
       });
       const result = await response.json();
 
@@ -26,7 +34,7 @@ export default function AdminLoginPage() {
       }
 
       const destination = new URLSearchParams(window.location.search).get("next");
-      window.location.assign(destination?.startsWith("/admin") ? destination : "/admin");
+      window.location.assign(destination?.startsWith("/admin") ? destination : result.redirectTo ?? "/admin");
     } catch {
       setError("Unable to sign in. Please try again.");
     } finally {
@@ -41,26 +49,103 @@ export default function AdminLoginPage() {
           <p className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-[#55766a]">
             Keys Inc. Attendance
           </p>
-          <h1 className="text-3xl font-semibold tracking-tight">Admin sign in</h1>
-          <p className="mt-2 text-sm text-[#64756e]">Enter the administrator password to continue.</p>
+          <h1 className="text-3xl font-semibold tracking-tight">Attendance sign in</h1>
+          <p className="mt-2 text-sm text-[#64756e]">Sign in with your department or course representative account.</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <label htmlFor="admin-password" className="mb-2 block text-sm font-medium">
-              Password
-            </label>
-            <input
-              id="admin-password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
-            />
+          <div className="grid grid-cols-3 border border-[#bdcbc4] p-1">
+            {[
+              ["super_admin", "Super admin"],
+              ["department_admin", "Department"],
+              ["course_rep", "Course rep"],
+            ].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setRole(value)}
+                className={`min-h-10 px-2 text-sm font-medium ${role === value ? "bg-[#245c4b] text-white" : "text-[#41574e]"}`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
+
+          {role === "course_rep" ? (
+            <>
+              <div>
+                <label htmlFor="rep-index" className="mb-2 block text-sm font-medium">Course rep index number</label>
+                <input
+                  id="rep-index"
+                  name="indexNumber"
+                  autoComplete="username"
+                  autoCapitalize="characters"
+                  required
+                  value={indexNumber}
+                  onChange={(event) => setIndexNumber(event.target.value.toUpperCase())}
+                  className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
+                />
+              </div>
+              <div>
+                <label htmlFor="rep-pin" className="mb-2 block text-sm font-medium">PIN</label>
+                <input
+                  id="rep-pin"
+                  name="pin"
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="current-password"
+                  required
+                  minLength={4}
+                  maxLength={12}
+                  value={pin}
+                  onChange={(event) => setPin(event.target.value)}
+                  className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
+                />
+              </div>
+            </>
+          ) : role === "department_admin" ? (
+            <>
+              <div>
+                <label htmlFor="department-username" className="mb-2 block text-sm font-medium">Department username</label>
+                <input
+                  id="department-username"
+                  name="username"
+                  autoComplete="username"
+                  required
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value.toLowerCase())}
+                  className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
+                />
+              </div>
+              <div>
+                <label htmlFor="department-password" className="mb-2 block text-sm font-medium">Department password</label>
+                <input
+                  id="department-password"
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
+                />
+              </div>
+            </>
+          ) : (
+            <div>
+              <label htmlFor="admin-password" className="mb-2 block text-sm font-medium">Password</label>
+              <input
+                id="admin-password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
+              />
+            </div>
+          )}
 
           {error && (
             <p role="alert" className="border-l-2 border-[#b63f36] bg-[#fff5f3] px-3 py-2 text-sm text-[#8f3029]">

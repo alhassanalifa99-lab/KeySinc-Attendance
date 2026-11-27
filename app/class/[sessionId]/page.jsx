@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 
 function formatSignedAt(value) {
   return new Intl.DateTimeFormat(undefined, {
@@ -14,9 +14,27 @@ export default function StudentSignInPage({ params }) {
   const { sessionId } = use(params);
   const [indexNumber, setIndexNumber] = useState("");
   const [deviceFingerprint, setDeviceFingerprint] = useState("");
+  const [sessionInfo, setSessionInfo] = useState(null);
+  const [sessionError, setSessionError] = useState("");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/attendance/session/${sessionId}`, { cache: "no-store" })
+      .then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? "Could not load class details.");
+        if (!cancelled) setSessionInfo(body);
+      })
+      .catch((loadError) => {
+        if (!cancelled) setSessionError(loadError.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
 
   function getDeviceFingerprint() {
     if (deviceFingerprint) return deviceFingerprint;
@@ -47,7 +65,7 @@ export default function StudentSignInPage({ params }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sessionId,
-          indexNumber,
+          indexNumber: indexNumber.trim().toUpperCase(),
           deviceFingerprint: getDeviceFingerprint(),
         }),
       });
@@ -73,9 +91,25 @@ export default function StudentSignInPage({ params }) {
           <p className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-[#55766a]">Keys Inc. Attendance</p>
           <h1 className="text-3xl font-semibold tracking-tight">Class sign-in</h1>
           <p className="mt-2 text-sm text-[#64756e]">Enter your student index number to record attendance.</p>
+          {sessionInfo && (
+            <dl className="mt-5 grid gap-2 border-t border-[#e5ebe7] pt-4 text-sm">
+              <div><dt className="inline font-medium">Cohort: </dt><dd className="inline text-[#65756e]">{sessionInfo.cohortName ?? "Department class"}</dd></div>
+              <div><dt className="inline font-medium">Course: </dt><dd className="inline text-[#65756e]">{sessionInfo.courseName} ({sessionInfo.courseCode})</dd></div>
+              <div><dt className="inline font-medium">Venue: </dt><dd className="inline text-[#65756e]">{sessionInfo.venue}</dd></div>
+              <div><dt className="inline font-medium">Lecturer: </dt><dd className="inline text-[#65756e]">{sessionInfo.lecturer ?? "Not specified"}</dd></div>
+            </dl>
+          )}
         </header>
 
-        {result ? (
+        {sessionError ? (
+          <p role="alert" className="border-l-2 border-[#b63f36] bg-[#fff5f3] px-3 py-2 text-sm text-[#8f3029]">
+            {sessionError}
+          </p>
+        ) : sessionInfo && !sessionInfo.isActive ? (
+          <p role="status" className="border-l-2 border-[#c28a20] bg-[#fff8e8] px-3 py-2 text-sm text-[#77520e]">
+            Attendance for this class has been closed.
+          </p>
+        ) : result ? (
           <div role="status" className="border-l-2 border-[#25815d] bg-[#eef7f1] px-5 py-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-[#23724f]">Attendance recorded</p>
             <h2 className="mt-2 text-xl font-semibold">{result.fullName}</h2>
@@ -97,7 +131,7 @@ export default function StudentSignInPage({ params }) {
                 minLength={3}
                 maxLength={32}
                 value={indexNumber}
-                onChange={(event) => setIndexNumber(event.target.value)}
+                onChange={(event) => setIndexNumber(event.target.value.toUpperCase())}
                 className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
               />
             </div>

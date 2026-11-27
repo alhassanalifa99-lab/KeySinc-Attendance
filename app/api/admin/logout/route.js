@@ -1,7 +1,7 @@
-import { adminSessionCookie, requireAdmin } from "../../../../lib/adminAuth";
+import { adminSessionCookie, getAuthSession } from "../../../../lib/adminAuth";
 
 export async function POST(request) {
-  if (!(await requireAdmin(request))) {
+  if (!(await getAuthSession(request))) {
     return Response.json({ error: "Unauthorized." }, { status: 401 });
   }
 

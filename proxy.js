@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "./lib/adminAuth";
+import { getAuthSession } from "./lib/adminAuth";
 
-export async function middleware(request) {
+export async function proxy(request) {
   if (request.nextUrl.pathname === "/admin/login") {
     return NextResponse.next();
   }
 
-  if (await requireAdmin(request)) {
+  if (await getAuthSession(request)) {
     return NextResponse.next();
   }
 

@@ -50,59 +50,91 @@ export async function POST(request) {
   }
 
   try {
-    // ---- 2. Session must exist and be active ------------------------
-    const sessionRes = await query(
-      `SELECT s.is_active, c.course_name
-         FROM sessions s
-         JOIN courses c ON c.id = s.course_id
-        WHERE s.id = $1`,
-      [sessionId]
+    const result = await query(
+      `WITH session_data AS MATERIALIZED (
+         SELECT s.id, s.is_active, s.cohort_id, h.name AS cohort_name,
+                c.course_name, c.venue, c.lecturer_email,
+                (COALESCE(s.is_combined, FALSE) OR c.is_combined) AS is_combined
+           FROM sessions s
+           JOIN courses c ON c.id = s.course_id
+           LEFT JOIN cohorts h ON h.id = s.cohort_id
+          WHERE s.id = $1
+       ),
+       student_data AS MATERIALIZED (
+         SELECT index_number, full_name, cohort_id
+           FROM students
+          WHERE index_number = $2
+       ),
+       attendance_insert AS (
+         INSERT INTO attendance_logs (session_id, index_number, device_fingerprint)
+         SELECT s.id, $2, $3
+           FROM session_data s
+           CROSS JOIN student_data st
+          WHERE s.is_active = TRUE
+            AND (
+              s.is_combined = TRUE
+              OR (s.cohort_id IS NOT NULL AND st.cohort_id = s.cohort_id)
+            )
+         RETURNING signed_at
+       )
+       SELECT s.id IS NOT NULL AS session_exists,
+              s.is_active, s.cohort_id, s.cohort_name,
+              s.course_name, s.venue, s.lecturer_email, s.is_combined,
+              st.index_number IS NOT NULL AS student_exists,
+              st.full_name, st.cohort_id AS student_cohort_id,
+              ai.signed_at
+         FROM (VALUES (1)) AS seed(value)
+         LEFT JOIN session_data s ON TRUE
+         LEFT JOIN student_data st ON TRUE
+         LEFT JOIN attendance_insert ai ON TRUE`,
+      [sessionId, indexNumber, deviceFingerprint]
     );
+    const row = result.rows[0];
 
-    if (sessionRes.rowCount === 0) {
+    if (!row.session_exists) {
       return fail(404, 'SESSION_NOT_FOUND', 'This attendance session does not exist.');
     }
-    const { is_active: isActive, course_name: courseName } = sessionRes.rows[0];
-    if (!isActive) {
+    if (!row.is_active) {
       return fail(410, 'SESSION_CLOSED', 'Attendance for this class has been closed.');
     }
 
-    // ---- 3. Index number must be on the master list -----------------
-    const studentRes = await query(
-      'SELECT full_name FROM students WHERE index_number = $1',
-      [indexNumber]
-    );
-    if (studentRes.rowCount === 0) {
+    if (!row.student_exists) {
       return fail(404, 'STUDENT_NOT_FOUND', 'Index number not found. Check it and try again.');
     }
-    const fullName = studentRes.rows[0].full_name;
+    if (!row.is_combined && row.cohort_id == null) {
+      return fail(
+        409,
+        'COHORT_NOT_CONFIGURED',
+        'This class session is not assigned to a cohort. Please contact the department administrator.',
+      );
+    }
+    if (!row.is_combined && Number(row.student_cohort_id) !== Number(row.cohort_id)) {
+      return fail(
+        403,
+        'WRONG_COHORT',
+        'This index number is not on the roster for this class level. Check your cohort and try the correct class link.',
+      );
+    }
 
-    // ---- 4. Insert (guarded so a session closed a moment ago is rejected)
-    const insertRes = await query(
-      `INSERT INTO attendance_logs (session_id, index_number, device_fingerprint)
-       SELECT s.id, $2, $3
-         FROM sessions s
-        WHERE s.id = $1 AND s.is_active = TRUE
-       RETURNING signed_at`,
-      [sessionId, indexNumber, deviceFingerprint]
-    );
-
-    if (insertRes.rowCount === 0) {
+    if (row.signed_at == null) {
       return fail(410, 'SESSION_CLOSED', 'Attendance for this class has just been closed.');
     }
 
     return json({
       ok: true,
       message: 'Attendance recorded.',
-      fullName,
+      fullName: row.full_name,
       indexNumber,
-      courseName,
-      signedAt: insertRes.rows[0].signed_at,
+      cohortName: row.cohort_name,
+      courseName: row.course_name,
+      venue: row.venue,
+      lecturerEmail: row.lecturer_email,
+      signedAt: row.signed_at,
     });
   } catch (err) {
     // ---- 5. Unique-violation handling -------------------------------
     if (err?.code === '23505') {
-      if (err.constraint === 'attendance_unique_device') {
+      if (String(err.constraint ?? "").includes("device")) {
         return fail(
           409,
           'DEVICE_ALREADY_USED',
@@ -119,6 +151,7 @@ export async function POST(request) {
     }
 
     console.error('[signin] Unexpected error:', err);
-    return fail(500, 'SERVER_ERROR', 'Something went wrong. Please try again.');
+    const message = 'Something went wrong. Please try again.';
+    return json({ ok: false, code: 'SERVER_ERROR', message, error: message }, 500);
   }
 }

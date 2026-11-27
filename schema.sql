@@ -1,95 +1,142 @@
 -- =====================================================================
--- Class Attendance App — Neon PostgreSQL schema
--- Safe to re-run: uses IF NOT EXISTS / ON CONFLICT throughout.
+-- KeySinc Attendance — Neon PostgreSQL schema
+-- Safe to re-run. Apply migrations/001_department_cohorts.sql and then
+-- migrations/002_departments.sql to seed and assign the initial HRM department.
 -- =====================================================================
 
--- ---------------------------------------------------------------------
--- COURSES (one row per timetable slot)
--- day_of_week uses ISO numbering: 1 = Monday ... 7 = Sunday
--- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS departments (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  code TEXT NOT NULL UNIQUE,
+  login_username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS cohorts (
+  id          SERIAL PRIMARY KEY,
+  department_id INTEGER REFERENCES departments(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  program_code TEXT NOT NULL,
+  level       INTEGER NOT NULL CHECK (level IN (100, 200, 300, 400)),
+  stream      TEXT NOT NULL DEFAULT 'Regular',
+  entry_year  TEXT NOT NULL,
+  is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT cohorts_department_program_level_stream_year_unique
+    UNIQUE (department_id, program_code, level, stream, entry_year)
+);
+
+ALTER TABLE cohorts ADD COLUMN IF NOT EXISTS department_id INTEGER REFERENCES departments(id) ON DELETE CASCADE;
+ALTER TABLE cohorts DROP CONSTRAINT IF EXISTS cohorts_program_level_stream_year_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS cohorts_department_program_level_stream_year_unique
+  ON cohorts (department_id, program_code, level, stream, entry_year);
+
+CREATE TABLE IF NOT EXISTS department_login_attempts (
+  login_username TEXT PRIMARY KEY REFERENCES departments(login_username) ON DELETE CASCADE ON UPDATE CASCADE,
+  failed_attempts SMALLINT NOT NULL DEFAULT 0 CHECK (failed_attempts BETWEEN 0 AND 5),
+  window_started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  locked_until TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS course_reps (
+  id           SERIAL PRIMARY KEY,
+  cohort_id    INTEGER NOT NULL REFERENCES cohorts(id) ON DELETE CASCADE,
+  full_name    TEXT NOT NULL,
+  index_number TEXT NOT NULL UNIQUE,
+  pin_hash     TEXT NOT NULL,
+  is_active    BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS course_rep_login_attempts (
+  index_number   TEXT PRIMARY KEY REFERENCES course_reps(index_number) ON DELETE CASCADE ON UPDATE CASCADE,
+  failed_attempts SMALLINT NOT NULL DEFAULT 0 CHECK (failed_attempts BETWEEN 0 AND 5),
+  window_started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  locked_until   TIMESTAMPTZ
+);
+
 CREATE TABLE IF NOT EXISTS courses (
   id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  course_code    TEXT     NOT NULL UNIQUE,
-  course_name    TEXT     NOT NULL,
-  venue          TEXT     NOT NULL,
-  lecturer_email TEXT,                      -- fill in via admin UI / UPDATE before first close
+  course_code    TEXT NOT NULL,
+  course_name    TEXT NOT NULL,
+  venue          TEXT NOT NULL,
+  lecturer_email TEXT,
   day_of_week    SMALLINT NOT NULL CHECK (day_of_week BETWEEN 1 AND 7),
-  start_time     TIME     NOT NULL,
-  end_time       TIME     NOT NULL,
+  start_time     TIME NOT NULL,
+  end_time       TIME NOT NULL,
+  cohort_id      INTEGER REFERENCES cohorts(id) ON DELETE CASCADE,
+  is_combined    BOOLEAN NOT NULL DEFAULT FALSE,
+  CONSTRAINT courses_cohort_code_unique UNIQUE (cohort_id, course_code),
   CONSTRAINT courses_time_order CHECK (end_time > start_time)
 );
 
--- ---------------------------------------------------------------------
--- STUDENTS (master list; index_number is the natural key)
--- Index numbers are stored trimmed + upper-cased by the app before insert.
--- ---------------------------------------------------------------------
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS cohort_id INTEGER REFERENCES cohorts(id) ON DELETE CASCADE;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS is_combined BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE courses DROP CONSTRAINT IF EXISTS courses_course_code_key;
+CREATE UNIQUE INDEX IF NOT EXISTS courses_cohort_code_unique ON courses (cohort_id, course_code);
+
 CREATE TABLE IF NOT EXISTS students (
   id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   index_number TEXT NOT NULL UNIQUE,
-  full_name    TEXT NOT NULL
+  full_name    TEXT NOT NULL,
+  cohort_id    INTEGER REFERENCES cohorts(id) ON DELETE SET NULL
 );
 
--- ---------------------------------------------------------------------
--- SESSIONS (one row per opened class)
--- UUID id so the student link (/class/<uuid>) can't be guessed.
--- ---------------------------------------------------------------------
+ALTER TABLE students ADD COLUMN IF NOT EXISTS cohort_id INTEGER REFERENCES cohorts(id) ON DELETE SET NULL;
+
 CREATE TABLE IF NOT EXISTS sessions (
-  id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  course_id       BIGINT      NOT NULL REFERENCES courses(id) ON DELETE RESTRICT,
-  is_active       BOOLEAN     NOT NULL DEFAULT TRUE,
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  closed_at       TIMESTAMPTZ,
-  pdf_emailed_at  TIMESTAMPTZ,              -- set once the report has been emailed
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  course_id      BIGINT NOT NULL REFERENCES courses(id) ON DELETE RESTRICT,
+  cohort_id      INTEGER REFERENCES cohorts(id) ON DELETE CASCADE,
+  is_combined    BOOLEAN NOT NULL DEFAULT FALSE,
+  is_active      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at      TIMESTAMPTZ,
+  pdf_emailed_at TIMESTAMPTZ,
   CONSTRAINT sessions_active_matches_closed
     CHECK ((is_active AND closed_at IS NULL) OR (NOT is_active AND closed_at IS NOT NULL))
 );
 
--- Only ONE active session per course at a time.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS cohort_id INTEGER REFERENCES cohorts(id) ON DELETE CASCADE;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS is_combined BOOLEAN NOT NULL DEFAULT FALSE;
+
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_one_active_session_per_course
   ON sessions (course_id) WHERE is_active;
-
 CREATE INDEX IF NOT EXISTS idx_sessions_course_created
   ON sessions (course_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_cohort_created
+  ON sessions (cohort_id, created_at DESC);
 
--- ---------------------------------------------------------------------
--- ATTENDANCE LOGS
--- Two unique constraints per session:
---   * one sign-in per index number
---   * one sign-in per device fingerprint (blocks proxy sign-ins)
--- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS attendance_logs (
-  session_id         UUID        NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  index_number       TEXT        NOT NULL REFERENCES students(index_number) ON UPDATE CASCADE ON DELETE RESTRICT,
-  device_fingerprint TEXT        NOT NULL,
+  session_id         UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  index_number       TEXT NOT NULL REFERENCES students(index_number) ON UPDATE CASCADE ON DELETE RESTRICT,
+  device_fingerprint TEXT NOT NULL,
   signed_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT attendance_unique_student UNIQUE (session_id, index_number),
-  CONSTRAINT attendance_unique_device  UNIQUE (session_id, device_fingerprint)
+  CONSTRAINT attendance_unique_device UNIQUE (session_id, device_fingerprint)
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS attendance_unique_student
+  ON attendance_logs (session_id, index_number);
+CREATE UNIQUE INDEX IF NOT EXISTS attendance_unique_device
+  ON attendance_logs (session_id, device_fingerprint);
 CREATE INDEX IF NOT EXISTS idx_attendance_session_signed
   ON attendance_logs (session_id, signed_at);
 
--- ---------------------------------------------------------------------
--- SEED: official timetable
--- NOTE: course_code values are PLACEHOLDERS — replace with your real codes.
---       lecturer_email is left NULL until you set it (see UPDATE examples below).
--- ---------------------------------------------------------------------
-INSERT INTO courses (course_code, course_name, venue, day_of_week, start_time, end_time) VALUES
-  ('SOB-301', 'Quantitative Research Method',      'L.H.2', 1, '13:45', '15:45'),  -- Monday
-  ('HRM-305', 'Law and Procedures of Meetings',    'L.H.2', 1, '17:55', '19:55'),  -- Monday
-  ('HRM-303', 'Strategic HRM',                     'L.H.1', 2, '09:35', '11:35'),  -- Tuesday
-  ('HRM-301', 'Change Management',                 'L.H.1', 2, '13:45', '15:45'),  -- Tuesday
-  ('BIS-307', 'Management Information System',     'L.H.2', 3, '07:30', '09:30'),  -- Wednesday
-  ('HRM=307', 'Recruitment and Staffing',          'L.H.1', 5, '17:55', '19:55')   -- Friday
-ON CONFLICT (course_code) DO NOTHING;
-
--- ---------------------------------------------------------------------
--- Examples (run separately, after replacing values):
---
--- UPDATE courses SET lecturer_email = 'lecturer@example.com' WHERE course_code = 'QRM-101';
--- UPDATE courses SET course_code = 'REAL-CODE' WHERE course_code = 'QRM-101';
---
--- INSERT INTO students (index_number, full_name) VALUES
---   ('UDS/XXX/0001/00', 'Student Name')
--- ON CONFLICT (index_number) DO NOTHING;
--- ---------------------------------------------------------------------
+-- Seed the existing timetable. Newly-managed courses are created for a cohort.
+INSERT INTO courses (course_code, course_name, venue, day_of_week, start_time, end_time)
+SELECT seed.course_code, seed.course_name, seed.venue, seed.day_of_week, seed.start_time, seed.end_time
+  FROM (VALUES
+    ('SOB-301', 'Quantitative Research Method',   'L.H.2', 1, '13:45'::TIME, '15:45'::TIME),
+    ('HRM-305', 'Law and Procedures of Meetings', 'L.H.2', 1, '17:55'::TIME, '19:55'::TIME),
+    ('HRM-303', 'Strategic HRM',                  'L.H.1', 2, '09:35'::TIME, '11:35'::TIME),
+    ('HRM-301', 'Change Management',              'L.H.1', 2, '13:45'::TIME, '15:45'::TIME),
+    ('BIS-307', 'Management Information System',  'L.H.2', 3, '07:30'::TIME, '09:30'::TIME),
+    ('HRM=307', 'Recruitment and Staffing',       'L.H.1', 5, '17:55'::TIME, '19:55'::TIME)
+  ) AS seed(course_code, course_name, venue, day_of_week, start_time, end_time)
+ WHERE NOT EXISTS (
+   SELECT 1 FROM courses existing WHERE existing.course_code = seed.course_code
+ )
+ON CONFLICT DO NOTHING;
