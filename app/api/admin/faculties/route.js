@@ -44,7 +44,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   if (!(await requireAdmin(request))) {
-    return Response.json({ error: "Admin access is required." }, { status: 403 });
+    return Response.json({ error: "This action is not available for your account." }, { status: 403 });
   }
   let body;
   try {
@@ -84,7 +84,7 @@ export async function POST(request) {
 
 export async function PATCH(request) {
   if (!(await requireAdmin(request))) {
-    return Response.json({ error: "Admin access is required." }, { status: 403 });
+    return Response.json({ error: "This action is not available for your account." }, { status: 403 });
   }
   let body;
   try {

@@ -36,13 +36,13 @@ function parseStatusUpdates(value) {
 }
 
 export async function POST(request, { params }) {
-  const { cohortId } = await params;
-  if (!/^\d+$/.test(cohortId)) return Response.json({ error: "Invalid cohort." }, { status: 400 });
+  const { id } = await params;
+  if (!/^\d+$/.test(id)) return Response.json({ error: "Invalid cohort." }, { status: 400 });
 
-  const access = await authorizeCohort(request, cohortId);
+  const access = await authorizeCohort(request, id);
   if (!access.authorized) return Response.json({ error: "You cannot manage this cohort." }, { status: 403 });
   if (!PROMOTION_ROLES.has(access.session.role)) {
-    return Response.json({ error: "Only Admin, Faculty / Dean, or Department / HOD can promote a class." }, { status: 403 });
+    return Response.json({ error: "Only Faculty / Dean or Department / HOD can promote a class." }, { status: 403 });
   }
 
   let body;
@@ -71,7 +71,7 @@ export async function POST(request, { params }) {
       const sourceResult = await client.query(
         `SELECT id, department_id, name, program_code, level, stream, entry_year, is_active
            FROM cohorts WHERE id = $1 FOR UPDATE`,
-        [cohortId],
+        [id],
       );
       if (!sourceResult.rowCount || !sourceResult.rows[0].is_active) {
         throw promotionError("COHORT_NOT_ACTIVE", "This cohort is archived and cannot be promoted.");
@@ -95,7 +95,7 @@ export async function POST(request, { params }) {
               AND s.status = 'active'
             RETURNING s.id`,
           [
-            cohortId,
+            id,
             statusUpdates.map((item) => item.studentId),
             statusUpdates.map((item) => item.status),
             statusUpdates.map((item) => item.statusNote),
@@ -114,9 +114,9 @@ export async function POST(request, { params }) {
                   status_updated_at = now()
             WHERE cohort_id = $1 AND status = 'active'
             RETURNING id`,
-          [cohortId],
+          [id],
         );
-        await client.query("UPDATE cohorts SET is_active = FALSE WHERE id = $1", [cohortId]);
+        await client.query("UPDATE cohorts SET is_active = FALSE WHERE id = $1", [id]);
         return { graduated: graduated.rowCount, targetCohort: null, archived: true };
       }
 
@@ -174,7 +174,7 @@ export async function POST(request, { params }) {
             SET cohort_id = $2
           WHERE cohort_id = $1 AND status = 'active'
           RETURNING id`,
-        [cohortId, target.id],
+        [id, target.id],
       );
       if (!promoted.rowCount) {
         throw promotionError("NO_ACTIVE_STUDENTS", "There are no active students left to promote.");

@@ -56,7 +56,7 @@ export async function PATCH(request, { params }) {
   const access = await authorizeCohort(request, id);
   if (!access.authorized) return Response.json({ error: "Unauthorized." }, { status: 403 });
   if (access.session.role === "course_rep") {
-    return Response.json({ error: "Only Admin, Faculty / Dean, or Department / HOD can manage academic status or transfer students." }, { status: 403 });
+    return Response.json({ error: "Only Faculty / Dean or Department / HOD can manage academic status or transfer students." }, { status: 403 });
   }
 
   let body;

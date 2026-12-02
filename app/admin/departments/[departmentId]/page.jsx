@@ -123,7 +123,7 @@ export default function DepartmentPage({ params }) {
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-[#55766a]">
-                {authRole === "super_admin" ? "Admin" : authRole === "faculty_admin" ? "Faculty / Dean" : "Department / HOD"}
+                {authRole === "super_admin" || authRole === "faculty_admin" ? "Faculty / Dean" : "Department / HOD"}
                 {" · "}
                 {data?.department.code ?? "Department"}
               </p>

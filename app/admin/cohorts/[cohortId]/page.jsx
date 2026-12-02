@@ -282,7 +282,7 @@ export default function CohortWorkspacePage({ params }) {
                   ? "Department / HOD"
                   : data?.auth?.role === "faculty_admin"
                     ? "Faculty / Dean"
-                    : "Admin"}
+                    : "Faculty / Dean"}
               {" · "}Timetable and session times use Africa/Accra.
             </p>
           </div>

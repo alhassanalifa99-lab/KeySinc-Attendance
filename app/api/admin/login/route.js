@@ -93,7 +93,7 @@ async function passwordsMatch(candidate, configured) {
 export async function POST(request) {
   const configuredPassword = process.env.ADMIN_PASSWORD;
   if (!process.env.ADMIN_SESSION_SECRET) {
-    return Response.json({ error: "Admin authentication is not configured." }, { status: 503 });
+    return Response.json({ error: "Authentication is not configured." }, { status: 503 });
   }
 
   let body;
@@ -178,7 +178,7 @@ export async function POST(request) {
     }
 
     if (!configuredPassword) {
-      return Response.json({ error: "Admin authentication is not configured." }, { status: 503 });
+      return Response.json({ error: "Authentication is not configured." }, { status: 503 });
     }
     if (!(await passwordsMatch(body.password, configuredPassword))) {
       return Response.json({ error: "Incorrect password." }, { status: 401 });

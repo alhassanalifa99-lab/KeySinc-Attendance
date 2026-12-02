@@ -19,6 +19,7 @@ const statusNames = {
   dropped: "Dropped",
   graduated: "Graduated",
 };
+const promotionStatuses = new Set(["active", "withheld", "deferred", "dropped"]);
 
 export default function CohortPromotion({ cohort, cohorts, onClose, onComplete }) {
   const [students, setStudents] = useState([]);
@@ -60,9 +61,9 @@ export default function CohortPromotion({ cohort, cohorts, onClose, onComplete }
   );
   const graduatedStudents = students.filter((student) => student.status === "graduated");
   const archivedTargetExists = availableTargets.some((target) => !target.is_active);
-  const selectedTargetIsArchived = availableTargets.some(
-    (target) => String(target.id) === targetChoice && !target.is_active,
-  );
+  const selectedTarget = availableTargets.find((target) => String(target.id) === targetChoice);
+  const selectedTargetIsArchived = selectedTarget && !selectedTarget.is_active;
+  const invalidTargetChoice = !isFinalLevel && targetChoice !== "create" && !selectedTarget;
 
   useEffect(() => {
     let cancelled = false;
@@ -84,6 +85,11 @@ export default function CohortPromotion({ cohort, cohorts, onClose, onComplete }
   }, [cohort.id]);
 
   function setQueuedStatus(student, status) {
+    if (!promotionStatuses.has(status)) {
+      setError("Select a valid promotion status.");
+      return;
+    }
+
     setUpdates((current) => {
       const next = { ...current };
       if (status === "active") {
@@ -109,6 +115,10 @@ export default function CohortPromotion({ cohort, cohorts, onClose, onComplete }
     event.preventDefault();
     if (!isFinalLevel && !queuedStudents.length) {
       setError("At least one active student must remain queued for promotion.");
+      return;
+    }
+    if (invalidTargetChoice) {
+      setError("Select a valid next level cohort.");
       return;
     }
     if (!isFinalLevel && (selectedTargetIsArchived || (targetChoice === "create" && archivedTargetExists))) {
@@ -202,7 +212,7 @@ export default function CohortPromotion({ cohort, cohorts, onClose, onComplete }
                           <span><span className="font-mono">{student.index_number}</span><span className="ml-3 text-[#65756e]">{student.full_name}</span></span>
                           <select
                             aria-label={`Promotion status for ${student.index_number}`}
-                            value={update?.status ?? "active"}
+                            value={updates[student.id]?.status ?? "active"}
                             onChange={(event) => setQueuedStatus(student, event.target.value)}
                             className="h-9 border border-[#bdcbc4] bg-white px-2"
                           >
@@ -275,7 +285,7 @@ export default function CohortPromotion({ cohort, cohorts, onClose, onComplete }
 
           <div className="flex justify-end gap-3 border-t border-[#edf1ee] p-5 sm:p-6">
             <button type="button" disabled={saving} onClick={onClose} className="min-h-10 border border-[#bdcbc4] px-4 text-sm">Cancel</button>
-            <button type="submit" disabled={loading || saving || total > students.length || selectedTargetIsArchived || (targetChoice === "create" && archivedTargetExists)} className="min-h-10 bg-[#245c4b] px-5 text-sm font-semibold text-white disabled:opacity-50">
+            <button type="submit" disabled={loading || saving || total > students.length || invalidTargetChoice || selectedTargetIsArchived || (targetChoice === "create" && archivedTargetExists)} className="min-h-10 bg-[#245c4b] px-5 text-sm font-semibold text-white disabled:opacity-50">
               {saving ? "Promoting..." : isFinalLevel ? "Graduate Active Students & Archive" : "Promote Active Students"}
             </button>
           </div>

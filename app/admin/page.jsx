@@ -130,7 +130,7 @@ export default function AdminHomePage() {
       <div className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-[#55766a]">Admin · University for Development Studies</p>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-[#55766a]">Faculty / Dean · University for Development Studies</p>
             <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Faculties &amp; Schools</h1>
             <p className="mt-2 text-sm text-[#64756e]">Choose a UDS faculty to view departments and quality assurance insights.</p>
           </div>

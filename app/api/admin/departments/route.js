@@ -49,7 +49,7 @@ export async function GET(request) {
 export async function POST(request) {
   const auth = await getAuthSession(request);
   if (!auth || !["super_admin", "faculty_admin"].includes(auth.role)) {
-    return Response.json({ error: "Admin or Faculty / Dean access is required." }, { status: 403 });
+    return Response.json({ error: "Faculty / Dean access is required." }, { status: 403 });
   }
 
   let body;
@@ -97,7 +97,7 @@ export async function POST(request) {
 export async function PATCH(request) {
   const auth = await getAuthSession(request);
   if (!auth || !["super_admin", "faculty_admin"].includes(auth.role)) {
-    return Response.json({ error: "Admin or Faculty / Dean access is required." }, { status: 403 });
+    return Response.json({ error: "Faculty / Dean access is required." }, { status: 403 });
   }
 
   let body;

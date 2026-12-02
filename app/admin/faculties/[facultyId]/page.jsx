@@ -122,7 +122,7 @@ export default function FacultyPage({ params }) {
       </header>
 
       <div className="mx-auto max-w-6xl px-5 py-9 sm:px-8 sm:py-12">
-        {data?.role === "super_admin" && <a href="/admin" className="mb-5 inline-block text-sm font-medium text-[#245c4b] underline underline-offset-4">← Admin · All UDS faculties</a>}
+        {data?.role === "super_admin" && <a href="/admin" className="mb-5 inline-block text-sm font-medium text-[#245c4b] underline underline-offset-4">← All UDS faculties</a>}
         {error && <p role="alert" className="mb-5 border-l-2 border-[#b63f36] bg-[#fff5f3] px-4 py-3 text-sm text-[#8f3029]">{error}</p>}
         {loading ? (
           <p className="border border-[#d6dfda] bg-white px-5 py-6 text-sm text-[#718078]">Loading faculty quality summary...</p>
@@ -130,7 +130,7 @@ export default function FacultyPage({ params }) {
           <>
             <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
               <div>
-                <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-[#55766a]">{data.role === "super_admin" ? "Admin" : "Faculty / Dean"} · {data.faculty.code} · {data.faculty.campus}</p>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-[#55766a]">Faculty / Dean · {data.faculty.code} · {data.faculty.campus}</p>
                 <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{data.faculty.name}</h1>
                 <p className="mt-2 text-sm text-[#64756e]">Faculty departments and quality assurance overview.</p>
               </div>

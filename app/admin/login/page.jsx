@@ -4,7 +4,7 @@ import { useState } from "react";
 import BrandLogo from "../../BrandLogo";
 
 export default function AdminLoginPage() {
-  const [role, setRole] = useState("super_admin");
+  const [role, setRole] = useState("faculty_admin");
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
   const [indexNumber, setIndexNumber] = useState("");
@@ -49,13 +49,12 @@ export default function AdminLoginPage() {
         <div className="mb-9 border-b border-[#e5ebe7] pb-6">
           <BrandLogo className="mb-6 h-auto w-[230px] sm:w-[252px]" />
           <h1 className="text-3xl font-semibold tracking-tight">Attendance sign in</h1>
-          <p className="mt-2 text-sm text-[#64756e]">Sign in as an Admin, Faculty / Dean, Department / HOD, or Course Rep.</p>
+          <p className="mt-2 text-sm text-[#64756e]">Sign in as Faculty / Dean, Department / HOD, or Course Rep.</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
-          <div className="grid grid-cols-2 gap-1 border border-[#bdcbc4] p-1 sm:grid-cols-4">
+          <div className="grid grid-cols-3 gap-1 border border-[#bdcbc4] p-1">
             {[
-              ["super_admin", "Admin"],
               ["faculty_admin", "Faculty / Dean"],
               ["department_admin", "Department / HOD"],
               ["course_rep", "Course Rep"],
@@ -131,21 +130,7 @@ export default function AdminLoginPage() {
                 />
               </div>
             </>
-          ) : (
-            <div>
-              <label htmlFor="admin-password" className="mb-2 block text-sm font-medium">Admin password</label>
-              <input
-                id="admin-password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
-              />
-            </div>
-          )}
+          ) : null}
 
           {error && (
             <p role="alert" className="border-l-2 border-[#b63f36] bg-[#fff5f3] px-3 py-2 text-sm text-[#8f3029]">
