@@ -17,7 +17,8 @@ export async function GET(request, { params }) {
   }
 
   const faculty = await query(
-    `SELECT id, name, code, campus, login_username, is_active
+    `SELECT id, name, code, campus, geofence_latitude, geofence_longitude,
+            geofence_radius_meters, login_username, is_active
        FROM faculties
       WHERE id = $1 AND ($2 = 'super_admin' OR is_active = TRUE)`,
     [facultyId, auth.role],

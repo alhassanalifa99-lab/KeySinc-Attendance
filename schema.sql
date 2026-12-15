@@ -2,7 +2,8 @@
 -- KeySinc Attendance — Neon PostgreSQL schema
 -- Safe to re-run. Apply migrations/001_department_cohorts.sql,
 -- migrations/002_departments.sql, migrations/003_uds_faculties_and_evaluations.sql,
--- then migrations/004_student_status_and_promotion.sql.
+-- migrations/004_student_status_and_promotion.sql, then
+-- migrations/005_attendance_offline_ca.sql.
 -- =====================================================================
 
 CREATE TABLE IF NOT EXISTS faculties (

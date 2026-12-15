@@ -1,4 +1,3 @@
-import QRCode from "qrcode";
 import { getAuthSession } from "../../../../lib/adminAuth";
 import { authorizeCohort } from "../../../../lib/cohortAuth";
 import { query } from "../../../../lib/db";
@@ -104,13 +103,6 @@ export async function GET(request) {
         };
       }
 
-      const studentUrl = new URL(`/class/${row.session_id}`, request.url).toString();
-      const qrCode = await QRCode.toDataURL(studentUrl, {
-        errorCorrectionLevel: "M",
-        margin: 2,
-        width: 240,
-      });
-
       return {
         id: row.id,
         courseCode: row.course_code,
@@ -126,8 +118,6 @@ export async function GET(request) {
           id: row.session_id,
           createdAt: row.session_created_at,
           attendanceCount: row.attendance_count,
-          studentUrl,
-          qrCode,
         },
       };
     }),
@@ -135,6 +125,7 @@ export async function GET(request) {
 
   const historyResult = await query(
     `SELECT s.id, s.course_id, s.cohort_id, s.created_at, s.closed_at, s.pdf_emailed_at,
+            COALESCE(s.report_due_at, s.closed_at + INTERVAL '24 hours') AS report_due_at,
             c.course_code, c.course_name,
             (SELECT COUNT(*)::int FROM attendance_logs a WHERE a.session_id = s.id) AS attendance_count
        FROM sessions s
@@ -170,6 +161,7 @@ export async function GET(request) {
       createdAt: row.created_at,
       closedAt: row.closed_at,
       pdfEmailedAt: row.pdf_emailed_at,
+      reportDueAt: row.report_due_at,
       attendanceCount: row.attendance_count,
     })),
   });

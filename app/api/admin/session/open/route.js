@@ -23,6 +23,21 @@ export async function POST(request) {
   if (!access.authorized) {
     return Response.json({ error: "You cannot manage sessions for this cohort." }, { status: 403 });
   }
+  const geofence = await query(
+    `SELECT f.geofence_latitude, f.geofence_longitude
+       FROM cohorts h
+       JOIN departments d ON d.id = h.department_id
+       JOIN faculties f ON f.id = d.faculty_id
+      WHERE h.id = $1`,
+    [cohortId],
+  );
+  if (
+    !geofence.rowCount ||
+    geofence.rows[0].geofence_latitude == null ||
+    geofence.rows[0].geofence_longitude == null
+  ) {
+    return Response.json({ error: "Campus geofence coordinates are not configured. Ask the super-admin to set them before opening attendance." }, { status: 409 });
+  }
 
   if (typeof courseId !== "string" && typeof courseId !== "number") {
     return Response.json({ error: "A valid course is required." }, { status: 400 });

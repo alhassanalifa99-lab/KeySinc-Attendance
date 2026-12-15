@@ -20,6 +20,8 @@ export default function FacultyPage({ params }) {
   const { facultyId } = use(params);
   const router = useRouter();
   const [data, setData] = useState(null);
+  const [lecturerSummary, setLecturerSummary] = useState(null);
+  const [lecturersOpen, setLecturersOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -28,15 +30,23 @@ export default function FacultyPage({ params }) {
   const [form, setForm] = useState(emptyDepartment);
 
   async function loadFaculty() {
-    const result = await requestJson(`/api/admin/faculties/${facultyId}`, { cache: "no-store" });
+    const [result, lecturerResult] = await Promise.all([
+      requestJson(`/api/admin/faculties/${facultyId}`, { cache: "no-store" }),
+      requestJson(`/api/admin/faculties/${facultyId}/lecturers`, { cache: "no-store" }),
+    ]);
     setData(result);
+    setLecturerSummary(lecturerResult);
   }
 
   useEffect(() => {
     let cancelled = false;
-    requestJson(`/api/admin/faculties/${facultyId}`, { cache: "no-store" })
-      .then((result) => {
+    Promise.all([
+      requestJson(`/api/admin/faculties/${facultyId}`, { cache: "no-store" }),
+      requestJson(`/api/admin/faculties/${facultyId}/lecturers`, { cache: "no-store" }),
+    ])
+      .then(([result, lecturerResult]) => {
         if (!cancelled) setData(result);
+        if (!cancelled) setLecturerSummary(lecturerResult);
       })
       .catch((loadError) => {
         if (!cancelled) setError(loadError.message);
@@ -109,7 +119,7 @@ export default function FacultyPage({ params }) {
     ["Departments", summary?.department_count ?? 0],
     ["Students", summary?.student_count ?? 0],
     ["Attendance rate", `${summary?.attendance_rate ?? 0}%`],
-    ["Lecturer appraisal average", `${summary?.lecturer_average ?? "0.00"} / 5.0`],
+    ["Faculty lecturer GPA", lecturerSummary?.facultyGpa == null ? "— / 5.0" : `${lecturerSummary.facultyGpa} / 5.0`],
   ];
 
   return (
@@ -149,6 +159,37 @@ export default function FacultyPage({ params }) {
                   <p className="mt-2 text-2xl font-semibold">{value}</p>
                 </article>
               ))}
+            </section>
+
+            <section aria-label="Lecturer GPA alerts" className="mb-9 border border-[#d6dfda] bg-white p-5 sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-semibold">Lecturer GPA alerts</h2>
+                  <p className="mt-1 text-sm text-[#718078]">
+                    Closed evaluation windows · threshold {lecturerSummary?.threshold ?? "—"} / 5.0
+                  </p>
+                </div>
+                <button type="button" onClick={() => setLecturersOpen(true)} className="min-h-10 border border-[#bdcbc4] px-4 text-sm font-medium text-[#245c4b]">
+                  View All Lecturers
+                </button>
+              </div>
+              {lecturerSummary?.lecturers?.some((lecturer) => lecturer.belowThreshold) ? (
+                <ul className="mt-4 divide-y divide-[#edf1ee] border-t border-[#edf1ee]">
+                  {lecturerSummary.lecturers.filter((lecturer) => lecturer.belowThreshold).map((lecturer) => (
+                    <li key={lecturer.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                      <div>
+                        <p className="font-medium">{lecturer.name}</p>
+                        <p className="mt-1 text-sm text-[#718078]">Check with the HOD for anonymized evaluation details.</p>
+                      </div>
+                      <span className="bg-[#fff0ee] px-2.5 py-1 text-sm font-semibold text-[#8f3029]">{lecturer.gpa} / 5.0</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-4 border-t border-[#edf1ee] pt-4 text-sm text-[#718078]">
+                  {lecturerSummary?.lecturers?.length ? "No evaluated lecturers are below the configured threshold." : "No completed lecturer evaluations are available yet."}
+                </p>
+              )}
             </section>
 
             <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
@@ -228,6 +269,47 @@ export default function FacultyPage({ params }) {
                 </button>
               </div>
             </form>
+          </section>
+        </div>
+      )}
+
+      {lecturersOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#10231fcc] p-4" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setLecturersOpen(false);
+        }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="lecturers-dialog-title" className="max-h-[85vh] w-full max-w-3xl overflow-y-auto border border-[#d6dfda] bg-white p-6 shadow-xl">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#55766a]">Completed evaluation windows</p>
+                <h2 id="lecturers-dialog-title" className="mt-1 text-2xl font-semibold">All evaluated lecturers</h2>
+                <p className="mt-1 text-sm text-[#718078]">Threshold: {lecturerSummary?.threshold ?? "—"} / 5.0</p>
+              </div>
+              <button type="button" aria-label="Close lecturer list" onClick={() => setLecturersOpen(false)} className="size-9 border border-[#bdcbc4] text-lg">×</button>
+            </div>
+            {lecturerSummary?.lecturers?.length ? (
+              <div className="overflow-x-auto border border-[#edf1ee]">
+                <table className="w-full min-w-[560px] text-left text-sm">
+                  <thead className="bg-[#f8faf8] text-xs uppercase tracking-wide text-[#718078]">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Lecturer</th>
+                      <th className="px-4 py-3 font-medium">Lecturer GPA</th>
+                      <th className="px-4 py-3 font-medium">Closed windows</th>
+                      <th className="px-4 py-3 font-medium">Responses</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lecturerSummary.lecturers.map((lecturer) => (
+                      <tr key={lecturer.name} className="border-t border-[#edf1ee]">
+                        <td className="px-4 py-3">{lecturer.name}</td>
+                        <td className="px-4 py-3 font-semibold">{lecturer.gpa} / 5.0 {lecturer.belowThreshold && <span className="ml-1 text-xs text-[#8f3029]">Below threshold</span>}</td>
+                        <td className="px-4 py-3">{lecturer.closedWindows}</td>
+                        <td className="px-4 py-3">{lecturer.responseCount}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="border border-dashed border-[#bdcbc4] px-5 py-8 text-center text-sm text-[#718078]">No completed lecturer evaluations are available yet.</p>}
           </section>
         </div>
       )}

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { use } from "react";
 import BrandLogo from "../../../BrandLogo";
 import EvaluationTools from "../../EvaluationTools";
 import DepartmentTools from "../../DepartmentTools";
+import RotatingAttendanceQr from "../../RotatingAttendanceQr";
+import AssessmentTools from "../../AssessmentTools";
 
 async function loadSessionData(cohortId) {
   const suffix = `?cohortId=${encodeURIComponent(cohortId)}`;
@@ -31,7 +32,6 @@ export default function CohortWorkspacePage({ params }) {
   const [workingCourse, setWorkingCourse] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(null);
-  const [copiedSession, setCopiedSession] = useState(null);
   const actionInProgress = useRef(false);
   const courses = data?.courses ?? [];
   const hasActiveSession = courses.some((course) => course.activeSession);
@@ -87,7 +87,7 @@ export default function CohortWorkspacePage({ params }) {
   async function changeSession(action, course) {
     if (
       action === "close" &&
-      !window.confirm(`Close ${course.courseCode} and email the attendance PDF to the lecturer?`)
+      !window.confirm(`Close ${course.courseCode}? The attendance PDF will be emailed after a 24-hour offline sync buffer.`)
     ) {
       return;
     }
@@ -113,10 +113,10 @@ export default function CohortWorkspacePage({ params }) {
       });
       if (action === "close") {
         setNotice({
-          type: result.emailed ? "success" : "warning",
-          text: result.emailed
-            ? result.message
-            : `Session closed. Email was not sent: ${result.message}`,
+          type: "success",
+          text: result.queued
+            ? "Session closed. The lecturer attendance email will be sent after the 24-hour offline sync buffer."
+            : result.message,
         });
       }
     } catch (actionError) {
@@ -141,7 +141,7 @@ export default function CohortWorkspacePage({ params }) {
       });
       setNotice({
         type: result.emailed ? "success" : "warning",
-        text: result.emailed ? result.message : `Email was not sent: ${result.message}`,
+        text: result.emailed || result.queued ? result.message : `Email was not sent: ${result.message}`,
       });
     } catch (actionError) {
       setError(actionError.message);
@@ -154,17 +154,6 @@ export default function CohortWorkspacePage({ params }) {
   async function signOut() {
     await fetch("/api/admin/logout", { method: "POST" });
     router.replace("/admin/login");
-  }
-
-  async function copyStudentUrl(session) {
-    try {
-      await navigator.clipboard.writeText(session.studentUrl);
-      setError("");
-      setCopiedSession(session.id);
-      window.setTimeout(() => setCopiedSession(null), 1600);
-    } catch {
-      setError("Could not copy the link. Select it and copy it manually.");
-    }
   }
 
   const todayCourses = courses.filter((course) => course.isToday);
@@ -199,7 +188,7 @@ export default function CohortWorkspacePage({ params }) {
               onClick={() => changeSession("close", course)}
               className="min-h-10 shrink-0 bg-[#a53f35] px-4 text-sm font-semibold text-white transition hover:bg-[#87332b] disabled:opacity-60"
             >
-              {isWorking ? "Closing & emailing..." : "Close & email lecturer"}
+              {isWorking ? "Closing session..." : "Close session"}
             </button>
           ) : (
             <button
@@ -219,28 +208,9 @@ export default function CohortWorkspacePage({ params }) {
               <p className="text-sm text-[#41574e]">
                 {session.attendanceCount} {session.attendanceCount === 1 ? "student" : "students"} signed in
               </p>
-              <p className="mt-1 break-all font-mono text-xs text-[#718078]">{session.studentUrl}</p>
-              <div className="mt-2 flex flex-wrap gap-4 text-sm">
-                <a className="font-medium text-[#245c4b] underline underline-offset-4" href={session.studentUrl} target="_blank" rel="noreferrer">
-                  Open student page
-                </a>
-                <button
-                  type="button"
-                  onClick={() => copyStudentUrl(session)}
-                  className="font-medium text-[#245c4b] underline underline-offset-4"
-                >
-                  {copiedSession === session.id ? "Copied" : "Copy link"}
-                </button>
-              </div>
+              <p className="mt-1 text-sm text-[#718078]">Students must scan the rotating code and enable location access.</p>
             </div>
-            <Image
-              src={session.qrCode}
-              alt={`Attendance QR code for ${course.courseCode}`}
-              width={144}
-              height={144}
-              unoptimized
-              className="size-36 border border-[#e0e7e2] bg-white p-1"
-            />
+            <RotatingAttendanceQr sessionId={session.id} courseCode={course.courseCode} />
           </div>
         )}
       </article>
@@ -312,6 +282,7 @@ export default function CohortWorkspacePage({ params }) {
             ["courses", "Courses"],
             ["roster", "Student Roster"],
             ...(data?.auth?.role === "course_rep" ? [] : [["reps", "Course Reps"]]),
+            ...(data?.auth?.role === "course_rep" ? [] : [["assessments", "Continuous Assessment"]]),
             ["evaluations", "Evaluations"],
           ].map(([id, label]) => (
             <button
@@ -370,7 +341,7 @@ export default function CohortWorkspacePage({ params }) {
           <div className="mb-3 flex items-end justify-between gap-3">
             <div>
               <h2 className="text-xl font-semibold">Past sessions</h2>
-              <p className="mt-1 text-sm text-[#718078]">Closed classes and lecturer report delivery.</p>
+              <p className="mt-1 text-sm text-[#718078]">Lecturer emails are held for 24 hours after close to capture offline sign-ins.</p>
             </div>
             <span className="text-sm text-[#718078]">Last 50</span>
           </div>
@@ -408,7 +379,7 @@ export default function CohortWorkspacePage({ params }) {
                           {session.pdfEmailedAt ? (
                             <span className="font-medium text-[#23724f]">Emailed</span>
                           ) : (
-                            <span className="text-[#a36b12]">Not emailed</span>
+                            <span className="text-[#a36b12]">Held for offline sync</span>
                           )}
                         </td>
                         <td className="px-5 py-4">
@@ -425,7 +396,7 @@ export default function CohortWorkspacePage({ params }) {
                               onClick={() => resendReport(session)}
                               className="min-h-9 border border-[#bdcbc4] px-3 text-sm font-medium text-[#245c4b] transition hover:bg-[#f4f7f5] disabled:opacity-60"
                             >
-                              {workingCourse === `resend-${session.id}` ? "Sending..." : "Resend PDF"}
+                              {workingCourse === `resend-${session.id}` ? "Sending..." : "Send when ready"}
                             </button>
                           )}
                         </td>
@@ -444,7 +415,11 @@ export default function CohortWorkspacePage({ params }) {
           <EvaluationTools auth={data.auth} cohortId={cohortId} courses={courses} cohortIsActive={cohortIsActive} />
         )}
 
-        {activeTab !== "sessions" && activeTab !== "evaluations" && (
+        {activeTab === "assessments" && data && (
+          <AssessmentTools cohortId={cohortId} courses={courses} />
+        )}
+
+        {activeTab !== "sessions" && activeTab !== "evaluations" && activeTab !== "assessments" && (
           <DepartmentTools
             key={`${cohortId}:${activeTab}:${selectedCohort?.program_code ?? ""}:${selectedCohort?.entry_year ?? ""}`}
             auth={data?.auth}

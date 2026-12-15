@@ -2,6 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import BrandLogo from "../../BrandLogo";
+import { enqueueAttendance, syncAttendanceQueue } from "../../../lib/attendanceQueue";
 
 function formatSignedAt(value) {
   return new Intl.DateTimeFormat(undefined, {
@@ -11,75 +12,150 @@ function formatSignedAt(value) {
   }).format(new Date(value));
 }
 
-export default function StudentSignInPage({ params }) {
+function getDeviceFingerprint() {
+  try {
+    let fingerprint = window.localStorage.getItem("keysinc_device_fingerprint");
+    if (!fingerprint) {
+      fingerprint = window.crypto.randomUUID();
+      window.localStorage.setItem("keysinc_device_fingerprint", fingerprint);
+    }
+    return fingerprint;
+  } catch {
+    return window.crypto.randomUUID();
+  }
+}
+
+function getBrowserLocation() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error("This browser does not support location access."));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => resolve({
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracy: coords.accuracy,
+      }),
+      () => reject(new Error("Location access is required. Enable location services and try again.")),
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
+    );
+  });
+}
+
+export default function StudentSignInPage({ params, searchParams }) {
   const { sessionId } = use(params);
+  const { qrToken: tokenParam } = use(searchParams);
+  const qrToken = typeof tokenParam === "string" ? tokenParam : "";
   const [indexNumber, setIndexNumber] = useState("");
-  const [deviceFingerprint, setDeviceFingerprint] = useState("");
   const [sessionInfo, setSessionInfo] = useState(null);
   const [sessionError, setSessionError] = useState("");
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/service-worker.js").catch((registrationError) => {
+        console.error("[attendance-pwa] Service worker registration failed:", registrationError);
+      });
+    }
     fetch(`/api/attendance/session/${sessionId}`, { cache: "no-store" })
       .then(async (response) => {
         const body = await response.json();
         if (!response.ok) throw new Error(body.error ?? "Could not load class details.");
-        if (!cancelled) setSessionInfo(body);
+        setSessionInfo(body);
       })
-      .catch((loadError) => {
-        if (!cancelled) setSessionError(loadError.message);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionId]);
+      .catch((loadError) => setSessionError(loadError.message));
+  }, [sessionId, qrToken]);
 
-  function getDeviceFingerprint() {
-    if (deviceFingerprint) return deviceFingerprint;
-
-    let fingerprint = "";
-    try {
-      fingerprint = window.localStorage.getItem("keysinc_device_fingerprint") ?? "";
-      if (!fingerprint) {
-        fingerprint = window.crypto.randomUUID();
-        window.localStorage.setItem("keysinc_device_fingerprint", fingerprint);
-      }
-    } catch {
-      fingerprint = window.crypto.randomUUID();
+  useEffect(() => {
+    function onOnline() {
+      syncAttendanceQueue()
+        .then(({ synced, failed }) => {
+          if (synced) setNotice(`${synced} queued attendance record${synced === 1 ? "" : "s"} synced.`);
+          if (failed.length) setError(failed[0]);
+        })
+        .catch((syncError) => setError(syncError.message));
     }
+    window.addEventListener("online", onOnline);
+    if (navigator.onLine) onOnline();
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
 
-    setDeviceFingerprint(fingerprint);
-    return fingerprint;
+  async function sendGrant(scanGrant) {
+    const response = await fetch("/api/attendance/signin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scanGrant }),
+    });
+    const body = await response.json();
+    if (!response.ok || !body.ok) {
+      const error = new Error(body.message ?? "Sign-in could not be completed.");
+      error.status = response.status;
+      error.code = body.code;
+      throw error;
+    }
+    setResult(body);
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
     setSubmitting(true);
     setError("");
+    setNotice("");
 
     try {
-      const response = await fetch("/api/attendance/signin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionId,
-          indexNumber: indexNumber.trim().toUpperCase(),
-          deviceFingerprint: getDeviceFingerprint(),
-        }),
-      });
-      const body = await response.json();
+      const location = await getBrowserLocation();
+      const payload = {
+        sessionId,
+        qrToken,
+        indexNumber: indexNumber.trim().toUpperCase(),
+        ...location,
+        deviceFingerprint: getDeviceFingerprint(),
+        deviceMetadata: {
+          userAgent: navigator.userAgent,
+          platform: navigator.platform,
+        },
+      };
 
-      if (!response.ok || !body.ok) {
-        setError(body.message ?? "Sign-in could not be completed.");
+      if (!navigator.onLine) {
+        await enqueueAttendance(payload);
+        setNotice("You are offline. Your scan is saved on this device and will sync automatically within 24 hours.");
         return;
       }
 
-      setResult(body);
-    } catch {
-      setError("Unable to reach the attendance service. Please try again.");
+      let scanGrant;
+      try {
+        const verificationResponse = await fetch("/api/attendance/session/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const verification = await verificationResponse.json();
+        if (!verificationResponse.ok) {
+          const verificationError = new Error(verification.message ?? "This attendance scan could not be verified.");
+          verificationError.status = verificationResponse.status;
+          throw verificationError;
+        }
+        scanGrant = verification.scanGrant;
+      } catch (verificationError) {
+        if (!(verificationError instanceof TypeError) && verificationError.status < 500) throw verificationError;
+        await enqueueAttendance(payload);
+        setNotice("Connection lost. Your scan is saved on this device and will sync automatically.");
+        return;
+      }
+
+      try {
+        await sendGrant(scanGrant);
+      } catch (submissionError) {
+        if (!(submissionError instanceof TypeError) && submissionError.status < 500) throw submissionError;
+        await enqueueAttendance(payload, scanGrant);
+        setNotice("Connection lost. Your verified scan is saved on this device and will sync automatically.");
+      }
+    } catch (submitError) {
+      setError(submitError.message);
     } finally {
       setSubmitting(false);
     }
@@ -91,7 +167,7 @@ export default function StudentSignInPage({ params }) {
         <header className="mb-8 border-b border-[#e5ebe7] pb-6">
           <BrandLogo className="mb-6 h-auto w-[230px] sm:w-[270px]" />
           <h1 className="text-3xl font-semibold tracking-tight">Class sign-in</h1>
-          <p className="mt-2 text-sm text-[#64756e]">Enter your student index number to record attendance.</p>
+          <p className="mt-2 text-sm text-[#64756e]">Scan the lecturer&apos;s current QR code and allow browser location to record attendance.</p>
           {sessionInfo && (
             <dl className="mt-5 grid gap-2 border-t border-[#e5ebe7] pt-4 text-sm">
               <div><dt className="inline font-medium">Cohort: </dt><dd className="inline text-[#65756e]">{sessionInfo.cohortName ?? "Department class"}</dd></div>
@@ -102,14 +178,8 @@ export default function StudentSignInPage({ params }) {
           )}
         </header>
 
-        {sessionError ? (
-          <p role="alert" className="border-l-2 border-[#b63f36] bg-[#fff5f3] px-3 py-2 text-sm text-[#8f3029]">
-            {sessionError}
-          </p>
-        ) : sessionInfo && !sessionInfo.isActive ? (
-          <p role="status" className="border-l-2 border-[#c28a20] bg-[#fff8e8] px-3 py-2 text-sm text-[#77520e]">
-            Attendance for this class has been closed.
-          </p>
+        {sessionError && !qrToken ? (
+          <p role="alert" className="border-l-2 border-[#b63f36] bg-[#fff5f3] px-3 py-2 text-sm text-[#8f3029]">{sessionError}</p>
         ) : result ? (
           <div role="status" className="border-l-2 border-[#25815d] bg-[#eef7f1] px-5 py-5">
             <p className="text-xs font-semibold uppercase tracking-wide text-[#23724f]">Attendance recorded</p>
@@ -118,8 +188,18 @@ export default function StudentSignInPage({ params }) {
             <p className="mt-4 text-sm text-[#65756e]">{result.indexNumber}</p>
             <p className="mt-1 text-sm text-[#65756e]">{formatSignedAt(result.signedAt)}</p>
           </div>
+        ) : !qrToken ? (
+          <p role="status" className="border-l-2 border-[#c28a20] bg-[#fff8e8] px-3 py-2 text-sm text-[#77520e]">
+            Scan the rotating QR code displayed by your lecturer. A direct link is not valid for attendance.
+          </p>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
+            {sessionError && <p role="status" className="border-l-2 border-[#c28a20] bg-[#fff8e8] px-3 py-2 text-sm text-[#77520e]">Class details are unavailable. The signed scan will still be checked when you submit.</p>}
+            {sessionInfo && !sessionInfo.isActive && (
+              <p role="status" className="border-l-2 border-[#c28a20] bg-[#fff8e8] px-3 py-2 text-sm text-[#77520e]">
+                This session is closed. A previously captured offline scan may still sync for up to 24 hours.
+              </p>
+            )}
             <div>
               <label htmlFor="index-number" className="mb-2 block text-sm font-medium">Student index number</label>
               <input
@@ -137,18 +217,15 @@ export default function StudentSignInPage({ params }) {
               />
             </div>
 
-            {error && (
-              <p role="alert" className="border-l-2 border-[#b63f36] bg-[#fff5f3] px-3 py-2 text-sm text-[#8f3029]">
-                {error}
-              </p>
-            )}
+            {notice && <p role="status" className="border-l-2 border-[#25815d] bg-[#eef7f1] px-3 py-2 text-sm text-[#23724f]">{notice}</p>}
+            {error && <p role="alert" className="border-l-2 border-[#b63f36] bg-[#fff5f3] px-3 py-2 text-sm text-[#8f3029]">{error}</p>}
 
             <button
               type="submit"
               disabled={submitting}
               className="flex h-12 w-full items-center justify-center bg-[#245c4b] px-4 text-sm font-semibold text-white transition hover:bg-[#194938] disabled:cursor-wait disabled:opacity-60"
             >
-              {submitting ? "Submitting..." : "Sign in to class"}
+              {submitting ? "Verifying location..." : "Verify location and sign in"}
             </button>
           </form>
         )}

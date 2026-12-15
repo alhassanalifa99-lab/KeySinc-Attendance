@@ -37,7 +37,9 @@ export async function POST(request) {
   const result = await withTransaction((client) =>
     client.query(
       `UPDATE sessions
-          SET is_active = FALSE, closed_at = CURRENT_TIMESTAMP
+          SET is_active = FALSE,
+              closed_at = CURRENT_TIMESTAMP,
+              report_due_at = CURRENT_TIMESTAMP + INTERVAL '24 hours'
         WHERE id = $1 AND cohort_id = $2 AND is_active = TRUE
         RETURNING id, course_id, created_at, closed_at`,
       [sessionId, sessionCohort.rows[0].cohort_id],
@@ -48,15 +50,6 @@ export async function POST(request) {
     return Response.json({ error: "Open session not found." }, { status: 404 });
   }
 
-  try {
-    const report = await emailClosedAttendanceReport(sessionId);
-    return Response.json(report);
-  } catch (error) {
-    console.error("[attendance-email] Report delivery failed:", error);
-    return Response.json({
-      ok: true,
-      emailed: false,
-      message: error instanceof Error ? error.message : "PDF generation or email delivery failed.",
-    });
-  }
+  const report = await emailClosedAttendanceReport(sessionId);
+  return Response.json(report);
 }
