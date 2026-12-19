@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:ca": "node --test tests/caCalculations.test.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",

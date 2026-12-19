@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import BrandLogo from "../BrandLogo";
+import LecturerAttendanceSummary from "./LecturerAttendanceSummary";
 
 const emptyFaculty = {
   name: "",
@@ -30,6 +31,7 @@ async function requestJson(url, options = {}) {
 export default function AdminHomePage() {
   const router = useRouter();
   const [faculties, setFaculties] = useState([]);
+  const [role, setRole] = useState("");
   const [campus, setCampus] = useState("All campuses");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -43,6 +45,7 @@ export default function AdminHomePage() {
     requestJson("/api/admin/faculties", { cache: "no-store" })
       .then((result) => {
         if (cancelled) return;
+        setRole(result.role);
         if (result.role === "faculty_admin") router.replace(`/admin/faculties/${result.faculty.id}`);
         else if (result.role === "department_admin") router.replace(`/admin/departments/${result.departmentId}`);
         else if (result.role === "course_rep") router.replace(`/admin/cohorts/${result.cohortId}`);
@@ -192,6 +195,7 @@ export default function AdminHomePage() {
             <p className="mt-2 text-sm text-[#718078]">Create or choose a faculty to organize UDS departments.</p>
           </div>
         )}
+        {role === "super_admin" && <LecturerAttendanceSummary />}
       </div>
 
       {modalOpen && (

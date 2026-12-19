@@ -3,6 +3,7 @@
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import BrandLogo from "../../../BrandLogo";
+import LecturerAttendanceSummary from "../../LecturerAttendanceSummary";
 
 const emptyDepartment = { name: "", code: "", loginUsername: "", password: "", isActive: true };
 
@@ -160,6 +161,8 @@ export default function FacultyPage({ params }) {
                 </article>
               ))}
             </section>
+
+            <LecturerAttendanceSummary facultyId={facultyId} />
 
             <section aria-label="Lecturer GPA alerts" className="mb-9 border border-[#d6dfda] bg-white p-5 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">

@@ -1,11 +1,13 @@
-import { query } from "../../../../../lib/db";
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { query } from "@/lib/db";
 import {
   OFFLINE_SYNC_GRACE_MS,
   QR_TOKEN_LIFETIME_MS,
   SCAN_GRANT_LIFETIME_MS,
   signAttendanceToken,
   verifyAttendanceToken,
-} from "../../../../../lib/attendanceTokens";
+} from "@/lib/attendanceTokens";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,22 +15,18 @@ export const dynamic = "force-dynamic";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function fail(status, code, message) {
-  return Response.json({ ok: false, code, message }, { status, headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ ok: false, code, message }, { status });
 }
 
-function normaliseIndex(value) {
-  return String(value ?? "").trim().replace(/\s+/g, "").toUpperCase();
-}
-
-function distanceMeters(latitude, longitude, targetLatitude, targetLongitude) {
-  const radians = (degrees) => degrees * Math.PI / 180;
-  const deltaLatitude = radians(targetLatitude - latitude);
-  const deltaLongitude = radians(targetLongitude - longitude);
-  const haversine =
-    Math.sin(deltaLatitude / 2) ** 2 +
-    Math.cos(radians(latitude)) * Math.cos(radians(targetLatitude)) *
-    Math.sin(deltaLongitude / 2) ** 2;
-  return 6_371_000 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const earthRadiusMeters = 6_371_000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return earthRadiusMeters * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 export async function POST(request) {
@@ -44,10 +42,11 @@ export async function POST(request) {
     token = verifyAttendanceToken(body?.qrToken, "attendance-qr");
   } catch (error) {
     if (error?.message?.includes("ATTENDANCE_TOKEN_SECRET")) {
-      return fail(503, "TOKEN_SERVICE_UNAVAILABLE", "Attendance token signing is not configured.");
+      return fail(500, "SERVER_CONFIG", "Attendance token configuration error.");
     }
-    throw error;
+    return fail(400, "INVALID_QR", "This QR code has expired or is invalid. Scan the current QR code.");
   }
+
   if (!token || !UUID_RE.test(token.sessionId)) {
     return fail(400, "INVALID_QR", "This attendance QR code is not valid.");
   }
@@ -61,109 +60,137 @@ export async function POST(request) {
     return fail(410, "QR_EXPIRED", "This attendance QR code has expired. Scan the current code.");
   }
 
-  const indexNumber = normaliseIndex(body?.indexNumber);
-  const { latitude, longitude, accuracy } = body ?? {};
+  const sessionId = token.sessionId;
+  if (body?.sessionId && String(body.sessionId).trim() !== sessionId) {
+    return fail(400, "INVALID_QR", "This attendance QR code is not valid for this class.");
+  }
+  const indexNumber = String(body?.indexNumber ?? "").trim().toUpperCase();
+  const latitude = Number(body?.latitude);
+  const longitude = Number(body?.longitude);
+  const accuracy = Number(body?.accuracy);
   const deviceFingerprint = String(body?.deviceFingerprint ?? "").trim();
+  const requireGeofence = process.env.REQUIRE_GEOFENCE === "true";
+
+  if (!sessionId) {
+    return fail(400, "BAD_SESSION", "Missing class session.");
+  }
   if (indexNumber.length < 3 || indexNumber.length > 32) {
     return fail(400, "BAD_INDEX", "Please enter a valid index number.");
   }
-  if (
-    !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
-    !Number.isFinite(longitude) || longitude < -180 || longitude > 180 ||
-    !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100
-  ) {
-    return fail(400, "BAD_LOCATION", "A precise browser location is required. Check location access and try again.");
+
+  const maxAccuracyMeters = process.env.NODE_ENV === "production" ? 150 : 500;
+  if (requireGeofence && (
+    !Number.isFinite(latitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    !Number.isFinite(longitude) ||
+    longitude < -180 ||
+    longitude > 180 ||
+    !Number.isFinite(accuracy) ||
+    accuracy < 0 ||
+    accuracy > maxAccuracyMeters
+  )) {
+    return fail(
+      400,
+      "BAD_LOCATION",
+      "A precise browser location is required. Check location access and try again.",
+    );
   }
+
   if (deviceFingerprint.length < 16 || deviceFingerprint.length > 128) {
     return fail(400, "BAD_DEVICE", "Could not identify your device. Refresh the page and try again.");
   }
 
   try {
     const result = await query(
-      `SELECT s.id, s.is_active, s.created_at, s.closed_at, s.cohort_id,
-              s.is_combined, f.geofence_latitude, f.geofence_longitude,
-              f.geofence_radius_meters,
-              st.id AS student_id, st.status AS student_status, st.cohort_id AS student_cohort_id,
-              EXISTS (
-                SELECT 1 FROM attendance_logs a
-                 WHERE a.session_id = s.id AND a.index_number = st.index_number
-              ) AS already_signed_in
-         FROM sessions s
-         JOIN cohorts h ON h.id = s.cohort_id
-         JOIN departments d ON d.id = h.department_id
-         JOIN faculties f ON f.id = d.faculty_id
-         LEFT JOIN students st ON st.index_number = $2
-        WHERE s.id = $1`,
-      [token.sessionId, indexNumber],
+      `SELECT
+         s.id,
+         s.is_active,
+         s.lecturer_status,
+         s.created_at,
+         s.closed_at,
+         s.cohort_id,
+         s.is_combined,
+         f.geofence_latitude,
+         f.geofence_longitude,
+         f.geofence_radius_meters
+       FROM sessions s
+       LEFT JOIN cohorts h ON h.id = s.cohort_id
+       LEFT JOIN departments d ON d.id = h.department_id
+       LEFT JOIN faculties f ON f.id = d.faculty_id
+       WHERE s.id = $1
+       LIMIT 1`,
+      [sessionId],
     );
-    if (!result.rowCount) return fail(404, "SESSION_NOT_FOUND", "This attendance session does not exist.");
-    const row = result.rows[0];
-    if (row.geofence_latitude == null || row.geofence_longitude == null) {
-      return fail(503, "GEOFENCE_NOT_CONFIGURED", "Campus geofence coordinates have not been configured for this faculty.");
+
+    const session = result.rows?.[0];
+    if (!session) {
+      return fail(404, "SESSION_NOT_FOUND", "Class session not found.");
     }
-    const issuedAt = new Date(token.issuedAt);
-    const sessionCreatedAt = new Date(row.created_at).getTime();
-    const sessionClosedAt = row.closed_at ? new Date(row.closed_at).getTime() : null;
+    if (session.lecturer_status === "PENDING") {
+      return fail(409, "LECTURER_NOT_CLOCKED_IN", "Lecturer has not been clocked in for this session yet.");
+    }
+    if (session.lecturer_status === "ABSENT") {
+      return fail(409, "LECTURER_ABSENT", "The lecturer was marked absent for this session. Student sign-in is closed.");
+    }
+
+    const sessionCreatedAt = new Date(session.created_at).getTime();
+    const sessionClosedAt = session.closed_at ? new Date(session.closed_at).getTime() : null;
     if (
       token.issuedAt < sessionCreatedAt ||
-      (sessionClosedAt != null && token.issuedAt > sessionClosedAt) ||
-      (!row.is_active && (!sessionClosedAt || now > sessionClosedAt + OFFLINE_SYNC_GRACE_MS))
+      (sessionClosedAt !== null && token.issuedAt > sessionClosedAt) ||
+      (!session.is_active &&
+        (!sessionClosedAt || now > sessionClosedAt + OFFLINE_SYNC_GRACE_MS))
     ) {
-      return fail(410, "SESSION_CLOSED", "The offline attendance sync window for this session has ended.");
-    }
-    if (issuedAt.getTime() > now + 30_000) {
-      return fail(400, "INVALID_QR", "This attendance QR code is not valid.");
-    }
-    if (!row.student_id) return fail(404, "STUDENT_NOT_FOUND", "Index number not found. Check it and try again.");
-    if (row.student_status !== "active") {
-      return fail(403, "STUDENT_STATUS_INACTIVE", "Only active students may sign in. Contact your Department / HOD.");
-    }
-    if (!row.is_combined && Number(row.student_cohort_id) !== Number(row.cohort_id)) {
-      return fail(403, "WRONG_COHORT", "This index number is not on the roster for this class level.");
-    }
-    if (row.already_signed_in) {
-      return fail(409, "ALREADY_SIGNED_IN", "You have already signed in for this class.");
+      return fail(400, "SESSION_CLOSED", "This attendance session is closed.");
     }
 
-    const radius = Number(row.geofence_radius_meters);
-    const distance = distanceMeters(
-      latitude,
-      longitude,
-      Number(row.geofence_latitude),
-      Number(row.geofence_longitude),
-    );
-    if (distance > radius) {
-      return fail(403, "OUTSIDE_GEOFENCE", `You must be within ${radius} metres of the campus geofence to sign in.`);
+    const fenceLat = Number(session.geofence_latitude);
+    const fenceLon = Number(session.geofence_longitude);
+    const radiusMeters = Number(session.geofence_radius_meters ?? 120);
+
+    if (
+      requireGeofence &&
+      Number.isFinite(fenceLat) &&
+      Number.isFinite(fenceLon)
+    ) {
+      const distanceMeters = haversineMeters(latitude, longitude, fenceLat, fenceLon);
+      if (distanceMeters > radiusMeters) {
+        return fail(
+          400,
+          "OUT_OF_GEOFENCE",
+          `You are outside the allowed class area (${Math.round(distanceMeters)}m away; limit is ${radiusMeters}m).`,
+        );
+      }
     }
 
+    const grantIssuedAt = Date.now();
+    const grantExpiresAt = grantIssuedAt + SCAN_GRANT_LIFETIME_MS;
     const deviceMetadata = {
       userAgent: String(body?.deviceMetadata?.userAgent ?? "").slice(0, 300),
       platform: String(body?.deviceMetadata?.platform ?? "").slice(0, 100),
     };
-    const grantIssuedAt = Date.now();
-    const grantExpiresAt = grantIssuedAt + SCAN_GRANT_LIFETIME_MS;
     const scanGrant = signAttendanceToken({
       type: "attendance-scan-grant",
-      grantId: crypto.randomUUID(),
-      sessionId: row.id,
+      grantId: randomUUID(),
+      sessionId: session.id,
       indexNumber,
       deviceFingerprint,
-      latitude,
-      longitude,
-      accuracy,
+      latitude: requireGeofence ? latitude : null,
+      longitude: requireGeofence ? longitude : null,
+      accuracy: requireGeofence ? accuracy : null,
       deviceMetadata,
       issuedAt: grantIssuedAt,
       expiresAt: grantExpiresAt,
     });
-    return Response.json(
-      { ok: true, scanGrant, expiresAt: grantExpiresAt },
-      { headers: { "Cache-Control": "no-store" } },
-    );
-  } catch (error) {
-    if (error?.message?.includes("ATTENDANCE_TOKEN_SECRET")) {
-      return fail(503, "TOKEN_SERVICE_UNAVAILABLE", "Attendance token signing is not configured.");
-    }
-    console.error("[attendance-verify] Verification failed:", error);
-    return fail(500, "SERVER_ERROR", "Could not verify this attendance scan.");
+
+    return NextResponse.json({
+      ok: true,
+      scanGrant,
+      expiresAt: grantExpiresAt,
+    });
+  } catch (dbError) {
+    console.error("[attendance/session/verify] Error:", dbError);
+    return fail(500, "SERVER_ERROR", "Could not verify attendance right now.");
   }
 }

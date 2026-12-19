@@ -50,13 +50,17 @@ export async function POST(request) {
   let inserted;
   try {
     inserted = await query(
-      `INSERT INTO sessions (course_id, cohort_id, is_combined)
-       SELECT c.id, c.cohort_id, c.is_combined
+      `INSERT INTO sessions (
+         course_id, cohort_id, is_combined, is_active, closed_at, scheduled_start_time
+       )
+       SELECT c.id, c.cohort_id, c.is_combined, TRUE, NULL,
+              ((CURRENT_TIMESTAMP AT TIME ZONE 'Africa/Accra')::date + c.start_time)
+                AT TIME ZONE 'Africa/Accra'
          FROM courses c
          JOIN cohorts h ON h.id = c.cohort_id AND h.is_active = TRUE
         WHERE c.id = $1 AND c.cohort_id = $2
        ON CONFLICT (course_id) WHERE is_active DO NOTHING
-       RETURNING id, course_id, cohort_id, created_at`,
+       RETURNING id, course_id, cohort_id, created_at, scheduled_start_time, lecturer_status`,
       [courseId, cohortId],
     );
   } catch (error) {
@@ -71,7 +75,7 @@ export async function POST(request) {
   }
 
   const existing = await query(
-    `SELECT id, course_id, cohort_id, created_at
+    `SELECT id, course_id, cohort_id, created_at, scheduled_start_time, lecturer_status
        FROM sessions
       WHERE course_id = $1 AND cohort_id = $2 AND is_active = TRUE`,
     [courseId, cohortId],

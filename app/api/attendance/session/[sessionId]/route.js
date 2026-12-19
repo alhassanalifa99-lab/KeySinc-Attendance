@@ -12,7 +12,8 @@ export async function GET(_request, { params }) {
   }
 
   const result = await query(
-    `SELECT s.id, s.is_active, h.name AS cohort_name,
+    `SELECT s.id, s.is_active, s.scheduled_start_time, s.lecturer_status,
+            s.lecturer_arrived_at, h.name AS cohort_name,
             c.course_code, c.course_name, c.venue, c.lecturer_email
        FROM sessions s
        JOIN courses c ON c.id = s.course_id
@@ -26,6 +27,10 @@ export async function GET(_request, { params }) {
   return Response.json({
     sessionId: row.id,
     isActive: row.is_active,
+    scheduledStartTime: row.scheduled_start_time,
+    lecturerStatus: row.lecturer_status,
+    lecturerArrivedAt: row.lecturer_arrived_at,
+    requireGeofence: process.env.REQUIRE_GEOFENCE === "true",
     cohortName: row.cohort_name,
     courseCode: row.course_code,
     courseName: row.course_name,

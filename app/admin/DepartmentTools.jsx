@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import CohortPromotion from "./CohortPromotion";
 
 const fieldClass = "mt-1 h-11 w-full border border-[#bdcbc4] bg-white px-3 text-sm";
@@ -473,7 +474,18 @@ export default function DepartmentTools({
             {courses.map((course) => (
               <div key={course.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div>
-                  <p className="font-semibold">{course.courseCode} · {course.courseName}</p>
+                  <p className="font-semibold">
+                    {auth?.role === "course_rep" ? (
+                      `${course.courseCode} · ${course.courseName}`
+                    ) : (
+                      <Link
+                        href={`/admin/cohorts/${encodeURIComponent(cohortId)}/courses/${encodeURIComponent(course.id)}/ca`}
+                        className="text-[#245c4b] underline-offset-4 hover:underline"
+                      >
+                        {course.courseCode} · {course.courseName}
+                      </Link>
+                    )}
+                  </p>
                   <p className="text-sm text-[#718078]">{course.venue} · {course.lecturerEmail || "No lecturer email"}{course.isCombined ? " · Combined cohort class" : ""}</p>
                 </div>
                 {canManage && (

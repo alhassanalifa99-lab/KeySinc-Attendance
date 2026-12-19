@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { use } from "react";
 import BrandLogo from "../../../BrandLogo";
 import EvaluationTools from "../../EvaluationTools";
@@ -21,6 +22,15 @@ function formatTime(value) {
   return String(value).slice(0, 5);
 }
 
+function formatDateTime(value) {
+  if (!value) return "Not scheduled";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Africa/Accra",
+  }).format(new Date(value));
+}
+
 const weekdays = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 export default function CohortWorkspacePage({ params }) {
@@ -30,8 +40,10 @@ export default function CohortWorkspacePage({ params }) {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("sessions");
   const [workingCourse, setWorkingCourse] = useState(null);
+  const [workingAction, setWorkingAction] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(null);
+  const [absentNotes, setAbsentNotes] = useState({});
   const actionInProgress = useRef(false);
   const courses = data?.courses ?? [];
   const hasActiveSession = courses.some((course) => course.activeSession);
@@ -94,6 +106,7 @@ export default function CohortWorkspacePage({ params }) {
 
     actionInProgress.current = true;
     setWorkingCourse(course.id);
+    setWorkingAction(action);
     setError("");
     setNotice(null);
     try {
@@ -124,12 +137,51 @@ export default function CohortWorkspacePage({ params }) {
     } finally {
       actionInProgress.current = false;
       setWorkingCourse(null);
+      setWorkingAction("");
+    }
+  }
+
+  async function changeLecturerStatus(action, course, note = "") {
+    const session = course.activeSession;
+    if (action === "absent" && !window.confirm(`Mark the lecturer absent for ${course.courseCode}? Student sign-in will remain closed.`)) {
+      return;
+    }
+
+    actionInProgress.current = true;
+    setWorkingCourse(course.id);
+    setWorkingAction(action);
+    setError("");
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/attendance/session/${session.id}/lecturer-status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, note }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Lecturer status update failed.");
+      await refresh().catch((refreshError) => {
+        setError(`Lecturer status updated, but dashboard refresh failed: ${refreshError.message}`);
+      });
+      setNotice({
+        type: "success",
+        text: action === "absent"
+          ? "Lecturer marked absent. Student sign-in is disabled."
+          : `Lecturer clocked in as ${result.lecturer_status}. The QR code is now active.`,
+      });
+    } catch (actionError) {
+      setError(actionError.message);
+    } finally {
+      actionInProgress.current = false;
+      setWorkingCourse(null);
+      setWorkingAction("");
     }
   }
 
   async function resendReport(session) {
     actionInProgress.current = true;
     setWorkingCourse(`resend-${session.id}`);
+    setWorkingAction("resend");
     setError("");
     setNotice(null);
     try {
@@ -148,6 +200,7 @@ export default function CohortWorkspacePage({ params }) {
     } finally {
       actionInProgress.current = false;
       setWorkingCourse(null);
+      setWorkingAction("");
     }
   }
 
@@ -170,12 +223,25 @@ export default function CohortWorkspacePage({ params }) {
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-[#55766a]">{course.courseCode}</span>
               {session ? (
-                <span className="bg-[#e5f2eb] px-2 py-1 text-xs font-medium text-[#23724f]">Session open</span>
+                <span className="bg-[#e5f2eb] px-2 py-1 text-xs font-medium text-[#23724f]">
+                  {session.lecturerStatus === "PENDING" ? "Waiting for lecturer clock-in" : "Session open"}
+                </span>
               ) : (
                 <span className="bg-[#eff2f0] px-2 py-1 text-xs font-medium text-[#718078]">No active session</span>
               )}
             </div>
-            <h3 className="text-lg font-semibold">{course.courseName}</h3>
+            <h3 className="text-lg font-semibold">
+              {data?.auth?.role === "course_rep" ? (
+                course.courseName
+              ) : (
+                <Link
+                  href={`/admin/cohorts/${encodeURIComponent(cohortId)}/courses/${encodeURIComponent(course.id)}/ca`}
+                  className="text-[#245c4b] underline-offset-4 hover:underline"
+                >
+                  {course.courseName}
+                </Link>
+              )}
+            </h3>
             <p className="mt-1 text-sm text-[#65756e]">
               {course.venue} <span className="px-1 text-[#a1ada6]">/</span> {weekdays[course.dayOfWeek]} <span className="px-1 text-[#a1ada6]">/</span> {formatTime(course.startTime)}-{formatTime(course.endTime)}
             </p>
@@ -188,7 +254,7 @@ export default function CohortWorkspacePage({ params }) {
               onClick={() => changeSession("close", course)}
               className="min-h-10 shrink-0 bg-[#a53f35] px-4 text-sm font-semibold text-white transition hover:bg-[#87332b] disabled:opacity-60"
             >
-              {isWorking ? "Closing session..." : "Close session"}
+              {isWorking && workingAction === "close" ? "Closing session..." : "Close session"}
             </button>
           ) : (
             <button
@@ -197,20 +263,71 @@ export default function CohortWorkspacePage({ params }) {
               onClick={() => changeSession("open", course)}
               className="min-h-10 shrink-0 bg-[#245c4b] px-4 text-sm font-semibold text-white transition hover:bg-[#194938] disabled:opacity-60"
             >
-              {isWorking ? "Opening..." : "Open session"}
+              {isWorking && workingAction === "open" ? "Opening..." : "Open session"}
             </button>
           )}
         </div>
 
         {session && (
           <div className="mt-5 grid gap-5 border-t border-[#edf1ee] pt-5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-            <div>
+            <div className="space-y-2">
               <p className="text-sm text-[#41574e]">
-                {session.attendanceCount} {session.attendanceCount === 1 ? "student" : "students"} signed in
+                Course: {course.courseCode} · Cohort: {selectedCohort?.name ?? "Department class"}
               </p>
-              <p className="mt-1 text-sm text-[#718078]">Students must scan the rotating code and enable location access.</p>
+              <p className="text-sm text-[#41574e]">Venue: {course.venue}</p>
+              <p className="text-sm text-[#41574e]">Scheduled start: {formatDateTime(session.scheduledStartTime)}</p>
+              {session.lecturerArrivedAt && (
+                <p className="text-sm font-medium text-[#245c4b]">
+                  Lecturer {session.lecturerStatus === "LATE" ? "arrived late" : "arrived"} at {formatDateTime(session.lecturerArrivedAt)}
+                </p>
+              )}
+              {session.lecturerStatus === "PENDING" ? (
+                <div className="space-y-3 pt-2">
+                  <p className="text-sm text-[#718078]">Clock the lecturer in before student attendance opens.</p>
+                  <label className="block max-w-lg text-sm font-medium">
+                    Lecturer absence note (optional)
+                    <textarea
+                      rows={2}
+                      maxLength={500}
+                      value={absentNotes[session.id] ?? ""}
+                      onChange={(event) => setAbsentNotes((current) => ({
+                        ...current,
+                        [session.id]: event.target.value,
+                      }))}
+                      className="mt-1 block w-full border border-[#bdcbc4] px-3 py-2"
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      disabled={Boolean(workingCourse)}
+                      onClick={() => changeLecturerStatus("clock_in", course)}
+                      className="min-h-10 bg-[#245c4b] px-4 text-sm font-semibold text-white disabled:opacity-60"
+                    >
+                      {isWorking && workingAction === "clock_in" ? "Clocking in..." : "Clock Lecturer In"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(workingCourse)}
+                      onClick={() => changeLecturerStatus("absent", course, absentNotes[session.id] ?? "")}
+                      className="min-h-10 bg-[#a53f35] px-4 text-sm font-semibold text-white disabled:opacity-60"
+                    >
+                      {isWorking && workingAction === "absent" ? "Updating..." : "Mark Lecturer Absent"}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <p className="text-sm text-[#41574e]">
+                    {session.attendanceCount} {session.attendanceCount === 1 ? "student" : "students"} signed in
+                  </p>
+                  <p className="mt-1 text-sm text-[#718078]">Students must scan the rotating code to sign in.</p>
+                </>
+              )}
             </div>
-            <RotatingAttendanceQr sessionId={session.id} courseCode={course.courseCode} />
+            {(session.lecturerStatus === "PRESENT" || session.lecturerStatus === "LATE") && (
+              <RotatingAttendanceQr sessionId={session.id} courseCode={course.courseCode} />
+            )}
           </div>
         )}
       </article>
@@ -376,7 +493,9 @@ export default function CohortWorkspacePage({ params }) {
                         </td>
                         <td className="px-5 py-4">{session.attendanceCount}</td>
                         <td className="px-5 py-4">
-                          {session.pdfEmailedAt ? (
+                          {session.lecturerStatus === "ABSENT" ? (
+                            <span className="text-[#718078]">Lecturer absent</span>
+                          ) : session.pdfEmailedAt ? (
                             <span className="font-medium text-[#23724f]">Emailed</span>
                           ) : (
                             <span className="text-[#a36b12]">Held for offline sync</span>
@@ -389,7 +508,7 @@ export default function CohortWorkspacePage({ params }) {
                           >
                             Export CSV
                           </a>
-                          {!session.pdfEmailedAt && (
+                          {!session.pdfEmailedAt && session.lecturerStatus !== "ABSENT" && (
                             <button
                               type="button"
                               disabled={Boolean(workingCourse)}

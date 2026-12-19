@@ -159,12 +159,23 @@ async function syncAttendance() {
       }
       await queueOperation("readwrite", (store) => store.delete(record.id));
     } catch (error) {
-      if (error instanceof TypeError) throw error;
-      throw error;
+      record.error = error instanceof Error ? error.message : "Attendance sync failed.";
+      console.error("[attendance-sync] Failed to sync queued attendance:", error);
+      try {
+        await queueOperation("readwrite", (store) => store.put(record));
+      } catch (storageError) {
+        console.error("[attendance-sync] Could not save the sync error:", storageError);
+      }
     }
   }
 }
 
 self.addEventListener("sync", (event) => {
-  if (event.tag === "attendance-sync") event.waitUntil(syncAttendance());
+  if (event.tag === "attendance-sync") {
+    event.waitUntil(
+      syncAttendance().catch((error) => {
+        console.error("[attendance-sync] Background sync failed:", error);
+      }),
+    );
+  }
 });

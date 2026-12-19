@@ -3,6 +3,7 @@
 import { use, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import BrandLogo from "../../../BrandLogo";
+import LecturerAttendanceSummary from "../../LecturerAttendanceSummary";
 
 async function requestJson(url, options = {}) {
   const response = await fetch(url, {
@@ -135,6 +136,8 @@ export default function DepartmentPage({ params }) {
             </button>
           </div>
         </div>
+
+        {authRole === "department_admin" && <LecturerAttendanceSummary />}
 
         {error && <p role="alert" className="mb-5 border-l-2 border-[#b63f36] bg-[#fff5f3] px-4 py-3 text-sm text-[#8f3029]">{error}</p>}
         {loading ? (

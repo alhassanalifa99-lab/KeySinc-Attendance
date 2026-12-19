@@ -14,13 +14,17 @@ async function requestJson(url, options = {}) {
   return body;
 }
 
-function parseScoreText(value) {
+function parseScoreText(value, maxScore) {
   return value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
     const [indexNumber, score, ...extra] = line.split(/[,\t]/).map((item) => item.trim());
     if (!indexNumber || !score || extra.length) {
       throw new Error("Enter scores as one index number and score per line, separated by a comma or tab.");
     }
-    return { indexNumber, score: Number(score) };
+    const parsedScore = Number(score);
+    if (!Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > maxScore) {
+      throw new Error(`Manual scores must be between zero and the maximum score (${maxScore}).`);
+    }
+    return { indexNumber, score: parsedScore };
   });
 }
 
@@ -57,7 +61,8 @@ export default function AssessmentTools({ cohortId, courses }) {
     setError("");
     setNotice("");
     try {
-      const scores = parseScoreText(form.scoreText);
+      const maxScore = Number(form.maxScore);
+      const scores = parseScoreText(form.scoreText, maxScore);
       await requestJson(url, {
         method: "POST",
         body: JSON.stringify({
@@ -169,8 +174,8 @@ export default function AssessmentTools({ cohortId, courses }) {
 
       <section className="overflow-hidden border border-[#d6dfda] bg-white">
         <div className="border-b border-[#e5ebe7] px-5 py-4">
-          <h2 className="text-xl font-semibold">Running student CA by course</h2>
-          <p className="mt-1 text-sm text-[#718078]">For each course, the contribution is the sum of completed assessment scores divided by their maximum, multiplied by 5.</p>
+          <h2 className="text-xl font-semibold">Manual assessment CA by course</h2>
+          <p className="mt-1 text-sm text-[#718078]">Completed manual assessments are normalized against their maximum scores. Attendance CA is calculated and reported separately.</p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">

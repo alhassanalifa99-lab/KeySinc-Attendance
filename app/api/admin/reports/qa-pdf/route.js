@@ -38,6 +38,7 @@ export async function GET(request) {
                 COUNT(a.session_id)::numeric AS attendees
            FROM sessions s
            LEFT JOIN attendance_logs a ON a.session_id = s.id
+        WHERE s.lecturer_status <> 'ABSENT'
           GROUP BY s.course_id, s.cohort_id, s.id
        ),
        attendance_summary AS (

@@ -76,6 +76,7 @@ export async function GET(request) {
             c.day_of_week, c.start_time, c.end_time, c.is_combined,
             c.cohort_id, calendar.today_day_of_week,
             s.id AS session_id, s.created_at AS session_created_at,
+            s.scheduled_start_time, s.lecturer_arrived_at, s.lecturer_status,
             (SELECT COUNT(*)::int FROM attendance_logs a WHERE a.session_id = s.id) AS attendance_count
        FROM courses c
        CROSS JOIN calendar
@@ -117,6 +118,9 @@ export async function GET(request) {
         activeSession: {
           id: row.session_id,
           createdAt: row.session_created_at,
+          scheduledStartTime: row.scheduled_start_time,
+          lecturerArrivedAt: row.lecturer_arrived_at,
+          lecturerStatus: row.lecturer_status,
           attendanceCount: row.attendance_count,
         },
       };
@@ -125,7 +129,10 @@ export async function GET(request) {
 
   const historyResult = await query(
     `SELECT s.id, s.course_id, s.cohort_id, s.created_at, s.closed_at, s.pdf_emailed_at,
-            COALESCE(s.report_due_at, s.closed_at + INTERVAL '24 hours') AS report_due_at,
+            s.lecturer_status,
+            CASE WHEN s.lecturer_status = 'ABSENT' THEN NULL
+                 ELSE COALESCE(s.report_due_at, s.closed_at + INTERVAL '24 hours')
+            END AS report_due_at,
             c.course_code, c.course_name,
             (SELECT COUNT(*)::int FROM attendance_logs a WHERE a.session_id = s.id) AS attendance_count
        FROM sessions s
@@ -161,6 +168,7 @@ export async function GET(request) {
       createdAt: row.created_at,
       closedAt: row.closed_at,
       pdfEmailedAt: row.pdf_emailed_at,
+      lecturerStatus: row.lecturer_status,
       reportDueAt: row.report_due_at,
       attendanceCount: row.attendance_count,
     })),

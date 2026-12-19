@@ -35,6 +35,14 @@ export async function POST(request) {
     }
     throw error;
   }
+  const requireGeofence = process.env.REQUIRE_GEOFENCE === "true";
+  const hasLocation =
+    Number.isFinite(grant?.latitude) &&
+    Number.isFinite(grant?.longitude) &&
+    Number.isFinite(grant?.accuracy);
+  const hasNoLocation = [grant?.latitude, grant?.longitude, grant?.accuracy].every(
+    (value) => value === null || value === undefined,
+  );
   const now = Date.now();
   if (
     !grant ||
@@ -42,9 +50,7 @@ export async function POST(request) {
     !UUID_RE.test(grant.grantId) ||
     typeof grant.indexNumber !== "string" ||
     typeof grant.deviceFingerprint !== "string" ||
-    !Number.isFinite(grant.latitude) ||
-    !Number.isFinite(grant.longitude) ||
-    !Number.isFinite(grant.accuracy)
+    (requireGeofence ? !hasLocation : !hasLocation && !hasNoLocation)
   ) {
     return fail(400, "INVALID_GRANT", "A valid campus scan grant is required.");
   }
@@ -60,7 +66,7 @@ export async function POST(request) {
   try {
     const result = await query(
       `WITH session_data AS MATERIALIZED (
-         SELECT s.id, s.is_active, s.cohort_id, s.closed_at, h.name AS cohort_name,
+         SELECT s.id, s.is_active, s.lecturer_status, s.cohort_id, s.closed_at, h.name AS cohort_name,
                 c.course_name, c.venue, c.lecturer_email,
                 (COALESCE(s.is_combined, FALSE) OR c.is_combined) AS is_combined,
                 f.geofence_latitude, f.geofence_longitude, f.geofence_radius_meters
@@ -88,8 +94,14 @@ export async function POST(request) {
                    s.closed_at IS NOT NULL
                    AND s.closed_at >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
                  ))
-            AND s.geofence_latitude IS NOT NULL
-            AND s.geofence_longitude IS NOT NULL
+            AND s.lecturer_status IN ('PRESENT', 'LATE')
+            AND (
+              NOT $9::boolean
+              OR (
+                s.geofence_latitude IS NOT NULL
+                AND s.geofence_longitude IS NOT NULL
+              )
+            )
             AND st.status = 'active'
             AND (s.is_combined = TRUE OR st.cohort_id = s.cohort_id)
           ON CONFLICT (session_id, index_number)
@@ -98,7 +110,7 @@ export async function POST(request) {
           RETURNING signed_at
        )
        SELECT s.id IS NOT NULL AS session_exists,
-              s.is_active, s.closed_at, s.cohort_id, s.cohort_name,
+              s.is_active, s.lecturer_status, s.closed_at, s.cohort_id, s.cohort_name,
               s.course_name, s.venue, s.lecturer_email, s.is_combined,
               s.geofence_latitude, s.geofence_longitude, s.geofence_radius_meters,
               st.id IS NOT NULL AS student_exists,
@@ -113,21 +125,31 @@ export async function POST(request) {
         grant.indexNumber,
         grant.deviceFingerprint,
         grant.grantId,
-        grant.latitude,
-        grant.longitude,
-        grant.accuracy,
+        grant.latitude ?? null,
+        grant.longitude ?? null,
+        grant.accuracy ?? null,
         JSON.stringify(grant.deviceMetadata ?? {}),
+        requireGeofence,
       ],
     );
     const row = result.rows[0];
     if (!row.session_exists) return fail(404, "SESSION_NOT_FOUND", "This attendance session does not exist.");
+    if (row.lecturer_status === "PENDING") {
+      return fail(409, "LECTURER_NOT_CLOCKED_IN", "Lecturer has not been clocked in for this session yet.");
+    }
+    if (row.lecturer_status === "ABSENT") {
+      return fail(409, "LECTURER_ABSENT", "The lecturer was marked absent for this session. Student sign-in is closed.");
+    }
     if (
       !row.is_active &&
       (!row.closed_at || new Date(row.closed_at).getTime() < now - OFFLINE_SYNC_GRACE_MS)
     ) {
       return fail(410, "SESSION_CLOSED", "The offline attendance sync window for this session has ended.");
     }
-    if (row.geofence_latitude == null || row.geofence_longitude == null) {
+    if (
+      requireGeofence &&
+      (row.geofence_latitude == null || row.geofence_longitude == null)
+    ) {
       return fail(503, "GEOFENCE_NOT_CONFIGURED", "Campus geofence coordinates have not been configured for this faculty.");
     }
     if (!row.student_exists) return fail(404, "STUDENT_NOT_FOUND", "Index number not found. Check it and try again.");

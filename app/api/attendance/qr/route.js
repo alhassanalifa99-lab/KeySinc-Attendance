@@ -15,18 +15,34 @@ export async function GET(request) {
 
   try {
     const result = await query(
-      `SELECT s.id, s.created_at, f.geofence_latitude, f.geofence_longitude
+      `SELECT s.id, s.is_active, s.lecturer_status, s.created_at,
+              f.geofence_latitude, f.geofence_longitude
          FROM sessions s
          JOIN cohorts h ON h.id = s.cohort_id
          JOIN departments d ON d.id = h.department_id
          JOIN faculties f ON f.id = d.faculty_id
-        WHERE s.id = $1 AND s.is_active = TRUE`,
+        WHERE s.id = $1`,
       [sessionId],
     );
     if (!result.rowCount) {
       return Response.json({ error: "This attendance session is not open." }, { status: 404 });
     }
     const session = result.rows[0];
+    if (session.lecturer_status === "PENDING") {
+      return Response.json(
+        { error: "Lecturer has not been clocked in for this session yet." },
+        { status: 409 },
+      );
+    }
+    if (session.lecturer_status === "ABSENT") {
+      return Response.json(
+        { error: "The lecturer was marked absent for this session. Student sign-in is closed." },
+        { status: 409 },
+      );
+    }
+    if (!session.is_active) {
+      return Response.json({ error: "This attendance session is not open." }, { status: 404 });
+    }
     if (session.geofence_latitude == null || session.geofence_longitude == null) {
       return Response.json({ error: "Campus geofence coordinates have not been configured for this faculty." }, { status: 503 });
     }

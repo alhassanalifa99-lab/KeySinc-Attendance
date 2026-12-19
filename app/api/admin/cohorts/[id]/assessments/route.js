@@ -14,10 +14,12 @@ export async function GET(request, { params }) {
     query(
       `SELECT a.id, a.title, a.course_id, c.course_code, c.course_name,
               a.max_score, a.is_completed, a.created_at, a.completed_at,
-              (SELECT COUNT(*)::int FROM student_assessments sa WHERE sa.assessment_id = a.id) AS score_count
+              (SELECT COUNT(*)::int
+                 FROM student_assessments sa
+                WHERE sa.assessment_id = a.id AND sa.source = 'manual') AS score_count
          FROM assessments a
          JOIN courses c ON c.id = a.course_id
-        WHERE a.cohort_id = $1
+        WHERE a.cohort_id = $1 AND a.source = 'manual'
         ORDER BY a.created_at DESC`,
       [id],
     ),
@@ -26,7 +28,8 @@ export async function GET(request, { params }) {
               c.id AS course_id, c.course_code, c.course_name,
               ROUND(COALESCE(SUM(
                 CASE WHEN a.id IS NOT NULL
-                  THEN COALESCE(sa.score, 0) / NULLIF(a.max_score, 0) * 5
+                  THEN LEAST(5::numeric,
+                    GREATEST(0::numeric, COALESCE(sa.score, 0) / NULLIF(a.max_score, 0) * 5))
                   ELSE 0
                 END
               ), 0), 2) AS ca_contribution,
@@ -34,9 +37,10 @@ export async function GET(request, { params }) {
          FROM students st
          JOIN courses c ON c.cohort_id = st.cohort_id
          LEFT JOIN assessments a
-           ON a.course_id = c.id AND a.cohort_id = st.cohort_id AND a.is_completed = TRUE
+           ON a.course_id = c.id AND a.cohort_id = st.cohort_id
+          AND a.is_completed = TRUE AND a.source = 'manual'
          LEFT JOIN student_assessments sa
-           ON sa.assessment_id = a.id AND sa.student_id = st.id
+           ON sa.assessment_id = a.id AND sa.student_id = st.id AND sa.source = 'manual'
         WHERE st.cohort_id = $1 AND st.status = 'active'
         GROUP BY st.id, st.index_number, st.full_name, c.id, c.course_code, c.course_name
         ORDER BY st.index_number, c.course_code`,
@@ -85,8 +89,8 @@ export async function POST(request, { params }) {
         throw error;
       }
       const inserted = await client.query(
-        `INSERT INTO assessments (course_id, cohort_id, title, max_score, is_completed, completed_at)
-         VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 THEN now() ELSE NULL END)
+        `INSERT INTO assessments (course_id, cohort_id, title, max_score, is_completed, completed_at, source)
+         VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 THEN now() ELSE NULL END, 'manual')
          RETURNING id, title, course_id, cohort_id, max_score, is_completed, created_at, completed_at`,
         [courseId, id, title, maxScore, isCompleted],
       );

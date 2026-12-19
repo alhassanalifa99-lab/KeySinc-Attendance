@@ -45,7 +45,7 @@ export async function GET(request) {
        JOIN courses c ON c.id = s.course_id
        LEFT JOIN attendance_logs a ON a.session_id = s.id
        LEFT JOIN students st ON st.index_number = a.index_number
-      WHERE s.cohort_id = $1 ${sessionFilter}
+      WHERE s.cohort_id = $1 AND s.lecturer_status <> 'ABSENT' ${sessionFilter}
       ORDER BY s.created_at DESC, a.signed_at`,
     values,
   );

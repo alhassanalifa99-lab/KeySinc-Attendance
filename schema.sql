@@ -2,8 +2,10 @@
 -- KeySinc Attendance — Neon PostgreSQL schema
 -- Safe to re-run. Apply migrations/001_department_cohorts.sql,
 -- migrations/002_departments.sql, migrations/003_uds_faculties_and_evaluations.sql,
--- migrations/004_student_status_and_promotion.sql, then
--- migrations/005_attendance_offline_ca.sql.
+-- migrations/004_student_status_and_promotion.sql,
+-- migrations/005_attendance_offline_ca.sql, then
+-- migrations/006_lecturer_clock_in.sql, then
+-- migrations/007_auto_ca_calculations.sql.
 -- =====================================================================
 
 CREATE TABLE IF NOT EXISTS faculties (
@@ -13,6 +15,9 @@ CREATE TABLE IF NOT EXISTS faculties (
   campus TEXT NOT NULL DEFAULT 'City Campus',
   login_username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
+  study_weeks INTEGER NOT NULL DEFAULT 12,
+  attendance_ca_weight NUMERIC(5, 2) NOT NULL DEFAULT 5,
+  ca_denominator_mode TEXT NOT NULL DEFAULT 'subtract_absent_weeks',
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -91,6 +96,9 @@ CREATE TABLE IF NOT EXISTS courses (
   end_time       TIME NOT NULL,
   cohort_id      INTEGER REFERENCES cohorts(id) ON DELETE CASCADE,
   is_combined    BOOLEAN NOT NULL DEFAULT FALSE,
+  study_weeks INTEGER,
+  attendance_ca_weight NUMERIC(5, 2),
+  ca_denominator_mode TEXT,
   CONSTRAINT courses_cohort_code_unique UNIQUE (cohort_id, course_code),
   CONSTRAINT courses_time_order CHECK (end_time > start_time)
 );
@@ -142,13 +150,38 @@ CREATE TABLE IF NOT EXISTS sessions (
   is_active      BOOLEAN NOT NULL DEFAULT TRUE,
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   closed_at      TIMESTAMPTZ,
+  scheduled_start_time TIMESTAMPTZ,
+  lecturer_arrived_at TIMESTAMPTZ,
+  lecturer_status TEXT NOT NULL DEFAULT 'PENDING',
+  lecturer_marked_by TEXT,
+  lecturer_note TEXT,
   pdf_emailed_at TIMESTAMPTZ,
   CONSTRAINT sessions_active_matches_closed
-    CHECK ((is_active AND closed_at IS NULL) OR (NOT is_active AND closed_at IS NOT NULL))
+    CHECK ((is_active AND closed_at IS NULL) OR (NOT is_active AND closed_at IS NOT NULL)),
+  CONSTRAINT sessions_lecturer_status_valid
+    CHECK (lecturer_status IN ('PENDING', 'PRESENT', 'LATE', 'ABSENT'))
 );
 
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS cohort_id INTEGER REFERENCES cohorts(id) ON DELETE CASCADE;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS is_combined BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS scheduled_start_time TIMESTAMPTZ;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS lecturer_arrived_at TIMESTAMPTZ;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS lecturer_status TEXT NOT NULL DEFAULT 'PENDING';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS lecturer_marked_by TEXT;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS lecturer_note TEXT;
+ALTER TABLE sessions ALTER COLUMN lecturer_status SET DEFAULT 'PENDING';
+ALTER TABLE sessions ALTER COLUMN lecturer_status SET NOT NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'sessions_lecturer_status_valid'
+       AND conrelid = 'sessions'::regclass
+  ) THEN
+    ALTER TABLE sessions ADD CONSTRAINT sessions_lecturer_status_valid
+      CHECK (lecturer_status IN ('PENDING', 'PRESENT', 'LATE', 'ABSENT'));
+  END IF;
+END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_one_active_session_per_course
   ON sessions (course_id) WHERE is_active;
