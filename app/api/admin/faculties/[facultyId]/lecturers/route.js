@@ -60,12 +60,16 @@ export async function GET(request, { params }) {
          JOIN departments d ON d.id = w.department_id
          LEFT JOIN lecturer_evaluations e ON e.window_id = w.id
         WHERE d.faculty_id = $1
-          AND w.is_active = FALSE
+          AND w.is_open = FALSE
           AND w.closed_at IS NOT NULL
+          AND w.id IN (
+            SELECT window_id FROM lecturer_evaluations
+             GROUP BY window_id HAVING COUNT(*) >= 5
+          )
           AND ($2::date IS NULL OR w.closed_at >= $2::date)
           AND ($3::date IS NULL OR w.closed_at < $3::date + INTERVAL '1 day')
         GROUP BY w.lecturer_name
-        HAVING COUNT(e.id) > 0
+        HAVING COUNT(e.id) >= 5
         ORDER BY lecturer_gpa DESC, w.lecturer_name`,
       [facultyId, from, to],
     );

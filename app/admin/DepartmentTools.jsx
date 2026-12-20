@@ -34,8 +34,22 @@ async function sendJson(url, options = {}) {
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers },
   });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error ?? "The request could not be completed.");
+  const text = await response.text();
+  let body = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
+  if (!response.ok) {
+    const suffix = body?.code ? ` (${body.code})` : "";
+    throw new Error(`${body?.error ?? `The request could not be completed (${response.status}).`}${suffix}`);
+  }
+  if (body === null) {
+    throw new Error("The server returned an empty response.");
+  }
   return body;
 }
 

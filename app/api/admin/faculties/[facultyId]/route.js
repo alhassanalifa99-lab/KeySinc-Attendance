@@ -58,7 +58,11 @@ export async function GET(request, { params }) {
            FROM lecturer_evaluations e
            JOIN evaluation_windows w ON w.id = e.window_id
            JOIN departments d ON d.id = w.department_id
-          WHERE d.faculty_id = $1
+           WHERE d.faculty_id = $1
+             AND w.id IN (
+               SELECT window_id FROM lecturer_evaluations
+                GROUP BY window_id HAVING COUNT(*) >= 5
+             )
        )
        SELECT
          (SELECT COUNT(*)::int FROM departments WHERE faculty_id = $1) AS department_count,

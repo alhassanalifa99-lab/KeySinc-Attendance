@@ -61,6 +61,10 @@ export async function GET(request) {
                            + e.engagement_score + e.fairness_score)::numeric / 5), 2) AS overall_average
            FROM evaluation_windows w
            JOIN lecturer_evaluations e ON e.window_id = w.id
+          WHERE w.id IN (
+            SELECT window_id FROM lecturer_evaluations
+             GROUP BY window_id HAVING COUNT(*) >= 5
+          )
           GROUP BY w.course_id
        )
        SELECT d.name AS department_name, h.name AS cohort_name,
@@ -88,7 +92,12 @@ export async function GET(request) {
          JOIN evaluation_windows w ON w.id = e.window_id
          JOIN courses co ON co.id = w.course_id
          JOIN departments d ON d.id = w.department_id
-        WHERE d.faculty_id = $1 AND NULLIF(BTRIM(e.comment), '') IS NOT NULL
+         WHERE d.faculty_id = $1
+           AND NULLIF(BTRIM(e.comment), '') IS NOT NULL
+           AND w.id IN (
+             SELECT window_id FROM lecturer_evaluations
+              GROUP BY window_id HAVING COUNT(*) >= 5
+           )
         LIMIT 1000`,
       [facultyId],
     ),

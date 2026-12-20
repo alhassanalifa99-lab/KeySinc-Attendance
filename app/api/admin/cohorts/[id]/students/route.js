@@ -1,5 +1,5 @@
 import { authorizeCohort } from "../../../../../../lib/cohortAuth";
-import { query, withTransaction } from "../../../../../../lib/db";
+import { getDbErrorCode, query, withTransaction } from "../../../../../../lib/db";
 
 export const runtime = "nodejs";
 const INDEX_NUMBER_RE = /^[A-Z0-9-]+\/[A-Z0-9-]+\/\d{2,4}$/;
@@ -23,31 +23,45 @@ export async function GET(request, { params }) {
   }
   const pattern = search ? `%${search}%` : "%";
   const canViewStatusNote = access.session.role !== "course_rep";
-  const [list, count] = await Promise.all([
-    query(
-      `SELECT id, index_number, full_name, status,
-              CASE WHEN $4::boolean THEN status_note ELSE NULL END AS status_note,
-              status_updated_at
-         FROM students
-        WHERE cohort_id = $1 AND ($2 = 'all' OR status = $2)
-          AND (index_number ILIKE $3 OR full_name ILIKE $3)
-        ORDER BY index_number
-        LIMIT $5`,
-      [id, status, pattern, canViewStatusNote, limit],
-    ),
-    query(
-      `SELECT COUNT(*)::int AS total
-         FROM students
-        WHERE cohort_id = $1 AND ($2 = 'all' OR status = $2)
-          AND (index_number ILIKE $3 OR full_name ILIKE $3)`,
-      [id, status, pattern],
-    ),
-  ]);
-  return Response.json({
-    students: list.rows,
-    total: count.rows[0].total,
-    returned: list.rowCount,
-  });
+  try {
+    const [list, count] = await Promise.all([
+      query(
+        `SELECT id, index_number, full_name, status,
+                CASE WHEN $4::boolean THEN status_note ELSE NULL END AS status_note,
+                status_updated_at
+           FROM students
+          WHERE cohort_id = $1 AND ($2 = 'all' OR status = $2)
+            AND (index_number ILIKE $3 OR full_name ILIKE $3)
+          ORDER BY index_number
+          LIMIT $5`,
+        [id, status, pattern, canViewStatusNote, limit],
+      ),
+      query(
+        `SELECT COUNT(*)::int AS total
+           FROM students
+          WHERE cohort_id = $1 AND ($2 = 'all' OR status = $2)
+            AND (index_number ILIKE $3 OR full_name ILIKE $3)`,
+        [id, status, pattern],
+      ),
+    ]);
+    return Response.json({
+      students: list.rows,
+      total: count.rows[0].total,
+      returned: list.rowCount,
+    });
+  } catch (error) {
+    const code = getDbErrorCode(error);
+    console.error("[cohort-students] GET failed:", {
+      cohortId: id,
+      code,
+      message: error?.message,
+      cause: error?.sourceError?.cause?.message ?? error?.cause?.message,
+    });
+    return Response.json(
+      { code, error: "Could not load student roster." },
+      { status: 500 },
+    );
+  }
 }
 
 export async function PATCH(request, { params }) {

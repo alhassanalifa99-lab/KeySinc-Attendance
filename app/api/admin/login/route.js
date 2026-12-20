@@ -1,9 +1,13 @@
 import { adminSessionCookie, createAdminSessionToken } from "../../../../lib/adminAuth";
 import { hashPin, verifyPin } from "../../../../lib/courseRepAuth";
-import { query } from "../../../../lib/db";
 
 export const runtime = "nodejs";
 let dummyPinHashPromise;
+
+async function query(...args) {
+  const database = await import("../../../../lib/db");
+  return database.query(...args);
+}
 
 async function consumeFailedAttempt(indexNumber) {
   const result = await query(
@@ -93,7 +97,8 @@ async function passwordsMatch(candidate, configured) {
 export async function POST(request) {
   const configuredPassword = process.env.ADMIN_PASSWORD;
   if (!process.env.ADMIN_SESSION_SECRET) {
-    return Response.json({ error: "Authentication is not configured." }, { status: 503 });
+    console.error("[admin/login] Missing ADMIN_SESSION_SECRET");
+    return Response.json({ code: "SERVER_ERROR", error: "Authentication service is unavailable." }, { status: 500 });
   }
 
   let body;
@@ -192,47 +197,62 @@ export async function POST(request) {
   }
 
   const indexNumber = String(body?.indexNumber ?? "").trim().replace(/\s+/g, "").toUpperCase();
-  const pin = body?.pin;
-  if (indexNumber.length < 3 || indexNumber.length > 32 || typeof pin !== "string" || pin.length < 4 || pin.length > 12) {
-    return Response.json({ error: "Enter a valid index number and PIN." }, { status: 400 });
+  const pin = typeof body?.pin === "string" ? body.pin.trim() : "";
+  if (indexNumber.length < 3 || indexNumber.length > 32 || pin.length < 4 || pin.length > 12) {
+    return Response.json({ code: "INVALID_INPUT", error: "Enter a valid index number and PIN." }, { status: 400 });
   }
 
-  const lock = await query(
-    `SELECT locked_until > now() AS is_locked
-       FROM course_rep_login_attempts WHERE index_number = $1`,
-    [indexNumber],
-  );
-  if (lock.rows[0]?.is_locked) {
-    return Response.json({ error: "Invalid index number or PIN." }, { status: 401 });
-  }
+  try {
+    const result = await query(
+      `SELECT r.id, r.cohort_id, r.index_number, r.pin_hash
+         FROM course_reps r
+         JOIN cohorts c ON c.id = r.cohort_id
+         JOIN departments d ON d.id = c.department_id AND d.is_active = TRUE
+         JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
+        WHERE UPPER(REGEXP_REPLACE(r.index_number, '[[:space:]]', '', 'g')) = $1
+          AND r.is_active = TRUE AND c.is_active = TRUE`,
+      [indexNumber],
+    );
+    if (!result.rowCount) {
+      await dummyPinCheck(pin);
+      return Response.json({ code: "INVALID_CREDENTIALS", error: "Invalid index number or PIN." }, { status: 401 });
+    }
 
-  const result = await query(
-    `SELECT r.id, r.cohort_id, r.pin_hash
-       FROM course_reps r
-       JOIN cohorts c ON c.id = r.cohort_id
-       JOIN departments d ON d.id = c.department_id AND d.is_active = TRUE
-       JOIN faculties f ON f.id = d.faculty_id AND f.is_active = TRUE
-      WHERE r.index_number = $1 AND r.is_active = TRUE AND c.is_active = TRUE`,
-    [indexNumber],
-  );
-  if (!result.rowCount) {
-    await dummyPinCheck(pin);
-    return Response.json({ error: "Invalid index number or PIN." }, { status: 401 });
-  }
-  if (!(await verifyPin(pin, result.rows[0].pin_hash))) {
-    await consumeFailedAttempt(indexNumber);
-    return Response.json({ error: "Invalid index number or PIN." }, { status: 401 });
-  }
+    const rep = result.rows[0];
+    const attemptKey = rep.index_number;
 
-  const rep = result.rows[0];
-  await query("DELETE FROM course_rep_login_attempts WHERE index_number = $1", [indexNumber]);
-  const token = await createAdminSessionToken({
-    role: "course_rep",
-    repId: rep.id,
-    cohortId: rep.cohort_id,
-  });
-  return Response.json(
-    { success: true, role: "course_rep", redirectTo: `/admin/cohorts/${rep.cohort_id}` },
-    { headers: { "Set-Cookie": adminSessionCookie(token) } },
-  );
+    const lock = await query(
+      `SELECT locked_until > now() AS is_locked
+         FROM course_rep_login_attempts WHERE index_number = $1`,
+      [attemptKey],
+    );
+    if (lock.rows[0]?.is_locked) {
+      return Response.json({ code: "ACCOUNT_LOCKED", error: "Too many failed attempts. Try again in 15 minutes." }, { status: 429 });
+    }
+
+    const valid = await verifyPin(pin, rep.pin_hash);
+    if (!valid) {
+      await consumeFailedAttempt(attemptKey);
+      return Response.json({ code: "INVALID_CREDENTIALS", error: "Invalid index number or PIN." }, { status: 401 });
+    }
+
+    await query("DELETE FROM course_rep_login_attempts WHERE index_number = $1", [attemptKey]);
+    const token = await createAdminSessionToken({
+      role: "course_rep",
+      repId: rep.id,
+      cohortId: rep.cohort_id,
+    });
+    return Response.json(
+      { success: true, role: "course_rep", redirectTo: `/admin/cohorts/${rep.cohort_id}` },
+      { headers: { "Set-Cookie": adminSessionCookie(token) } },
+    );
+  } catch (err) {
+    const code = err?.code || err?.sourceError?.code || err?.sourceError?.cause?.code || err?.cause?.code || "SERVER_ERROR";
+    console.error("[admin/login] course_rep auth error:", {
+      code,
+      message: err?.message,
+      cause: err?.sourceError?.cause?.message ?? err?.cause?.message,
+    });
+    return Response.json({ code, error: "Authentication service is unavailable." }, { status: 500 });
+  }
 }

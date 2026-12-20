@@ -10,7 +10,7 @@ export async function GET(_request, { params }) {
   if (!UUID_RE.test(windowId)) return Response.json({ error: "This evaluation link is not valid." }, { status: 400 });
 
   const result = await query(
-    `SELECT w.id, w.title, w.lecturer_name, w.min_attendance, w.is_active,
+    `SELECT w.id, w.title, w.lecturer_name, w.is_open,
             f.name AS faculty_name, f.campus, d.name AS department_name,
             h.name AS cohort_name, co.course_name, co.course_code
        FROM evaluation_windows w
@@ -27,8 +27,7 @@ export async function GET(_request, { params }) {
     windowId: row.id,
     title: row.title,
     lecturerName: row.lecturer_name,
-    minAttendance: row.min_attendance,
-    isActive: row.is_active,
+    isOpen: row.is_open,
     facultyName: row.faculty_name,
     campus: row.campus,
     departmentName: row.department_name,

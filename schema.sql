@@ -213,9 +213,9 @@ CREATE TABLE IF NOT EXISTS evaluation_windows (
   course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
   lecturer_name TEXT NOT NULL,
   title TEXT NOT NULL,
-  min_attendance INTEGER NOT NULL DEFAULT 0 CHECK (min_attendance >= 0),
-  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  is_open BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   closed_at TIMESTAMPTZ
 );
 
@@ -224,14 +224,11 @@ CREATE INDEX IF NOT EXISTS idx_evaluation_windows_cohort_created
 CREATE INDEX IF NOT EXISTS idx_evaluation_windows_department_created
   ON evaluation_windows (department_id, created_at DESC);
 
-CREATE TABLE IF NOT EXISTS evaluation_receipts (
-  id SERIAL PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS evaluation_submission_limits (
   window_id UUID NOT NULL REFERENCES evaluation_windows(id) ON DELETE CASCADE,
-  receipt_hash TEXT NOT NULL,
-  device_fingerprint TEXT NOT NULL,
-  submitted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT evaluation_receipts_window_hash_unique UNIQUE (window_id, receipt_hash),
-  CONSTRAINT evaluation_receipts_window_device_unique UNIQUE (window_id, device_fingerprint)
+  minute_bucket TIMESTAMPTZ NOT NULL,
+  request_count INTEGER NOT NULL CHECK (request_count > 0),
+  PRIMARY KEY (window_id, minute_bucket)
 );
 
 CREATE TABLE IF NOT EXISTS lecturer_evaluations (

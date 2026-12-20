@@ -24,6 +24,19 @@ export async function GET(request, { params }) {
   const access = await authorizeCohort(request, id);
   if (!access.authorized) return Response.json({ error: "You cannot export this evaluation." }, { status: 403 });
 
+  const count = await query(
+    `SELECT COUNT(e.id)::int AS response_count
+       FROM evaluation_windows w
+       LEFT JOIN lecturer_evaluations e ON e.window_id = w.id
+      WHERE w.id = $1 AND w.cohort_id = $2
+      GROUP BY w.id`,
+    [windowId, id],
+  );
+  if (!count.rowCount) return Response.json({ error: "Evaluation window not found." }, { status: 404 });
+  if (count.rows[0].response_count < 5) {
+    return Response.json({ error: "Results are hidden until at least 5 evaluations have been submitted." }, { status: 403 });
+  }
+
   const result = await query(
     `SELECT clarity_score, punctuality_score, materials_score,
             engagement_score, fairness_score, comment

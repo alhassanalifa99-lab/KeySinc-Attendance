@@ -1,12 +1,13 @@
 import { getAuthSession } from "../../../../lib/adminAuth";
 import { authorizeCohort } from "../../../../lib/cohortAuth";
-import { query } from "../../../../lib/db";
+import { getDbErrorCode, query } from "../../../../lib/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request) {
-  const auth = await getAuthSession(request);
+  try {
+    const auth = await getAuthSession(request);
   if (!auth) {
     return Response.json({ error: "Unauthorized." }, { status: 401 });
   }
@@ -160,17 +161,29 @@ export async function GET(request) {
     departmentAnalytics,
     todayDayOfWeek: rows[0]?.today_day_of_week ?? null,
     courses,
-    pastSessions: historyResult.rows.map((row) => ({
-      id: row.id,
-      courseId: row.course_id,
-      courseCode: row.course_code,
-      courseName: row.course_name,
-      createdAt: row.created_at,
-      closedAt: row.closed_at,
-      pdfEmailedAt: row.pdf_emailed_at,
-      lecturerStatus: row.lecturer_status,
-      reportDueAt: row.report_due_at,
-      attendanceCount: row.attendance_count,
-    })),
-  });
+      pastSessions: historyResult.rows.map((row) => ({
+        id: row.id,
+        courseId: row.course_id,
+        courseCode: row.course_code,
+        courseName: row.course_name,
+        createdAt: row.created_at,
+        closedAt: row.closed_at,
+        pdfEmailedAt: row.pdf_emailed_at,
+        lecturerStatus: row.lecturer_status,
+        reportDueAt: row.report_due_at,
+        attendanceCount: row.attendance_count,
+      })),
+    });
+  } catch (error) {
+    const code = getDbErrorCode(error);
+    console.error("[admin/session] GET failed:", {
+      code,
+      message: error?.message,
+      cause: error?.sourceError?.cause?.message ?? error?.cause?.message,
+    });
+    return Response.json(
+      { code, error: "Could not load session data." },
+      { status: 500 },
+    );
+  }
 }

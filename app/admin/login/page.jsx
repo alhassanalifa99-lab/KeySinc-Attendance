@@ -3,6 +3,14 @@
 import { useState } from "react";
 import BrandLogo from "../../BrandLogo";
 
+function normalizePin(value) {
+  return String(value ?? "").replace(/\D/g, "").slice(0, 12);
+}
+
+function normalizeIndex(value) {
+  return String(value ?? "").replace(/\s+/g, "").toUpperCase();
+}
+
 export default function AdminLoginPage({ showAdminAccess = false }) {
   const [role, setRole] = useState("faculty_admin");
   const [adminRevealedByCredit, setAdminRevealedByCredit] = useState(false);
@@ -46,7 +54,7 @@ export default function AdminLoginPage({ showAdminAccess = false }) {
           adminMode
             ? { password }
             : role === "course_rep"
-              ? { indexNumber, pin }
+              ? { indexNumber: normalizeIndex(indexNumber), pin: normalizePin(pin) }
               : { role, username, password },
         ),
       });
@@ -121,7 +129,7 @@ export default function AdminLoginPage({ showAdminAccess = false }) {
                       autoCapitalize="characters"
                       required
                       value={indexNumber}
-                      onChange={(event) => setIndexNumber(event.target.value.toUpperCase())}
+                      onChange={(event) => setIndexNumber(normalizeIndex(event.target.value))}
                       className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
                     />
                   </div>
@@ -132,12 +140,17 @@ export default function AdminLoginPage({ showAdminAccess = false }) {
                       name="pin"
                       type="password"
                       inputMode="numeric"
-                      autoComplete="current-password"
+                      autoComplete="one-time-code"
                       required
                       minLength={4}
                       maxLength={12}
                       value={pin}
-                      onChange={(event) => setPin(event.target.value)}
+                      onChange={(event) => setPin(normalizePin(event.target.value))}
+                      onPaste={(event) => {
+                        event.preventDefault();
+                        const pasted = event.clipboardData?.getData("text") ?? "";
+                        setPin(normalizePin(pasted));
+                      }}
                       className="h-12 w-full border border-[#bdcbc4] bg-white px-3 text-base outline-none transition focus:border-[#245c4b] focus:ring-2 focus:ring-[#245c4b]/20"
                     />
                   </div>

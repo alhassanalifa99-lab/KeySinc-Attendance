@@ -10,12 +10,30 @@ import DepartmentTools from "../../DepartmentTools";
 import RotatingAttendanceQr from "../../RotatingAttendanceQr";
 import AssessmentTools from "../../AssessmentTools";
 
+async function readJsonResponse(response, fallbackError) {
+  const text = await response.text();
+  let body = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
+  if (!response.ok) {
+    const suffix = body?.code ? ` (${body.code})` : "";
+    throw new Error(`${body?.error ?? fallbackError}${suffix}`);
+  }
+  if (body === null) {
+    throw new Error(fallbackError);
+  }
+  return body;
+}
+
 async function loadSessionData(cohortId) {
   const suffix = `?cohortId=${encodeURIComponent(cohortId)}`;
   const response = await fetch(`/api/admin/session${suffix}`, { cache: "no-store" });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error ?? "Could not load session data.");
-  return result;
+  return readJsonResponse(response, `Could not load session data (${response.status}).`);
 }
 
 function formatTime(value) {
@@ -119,8 +137,7 @@ export default function CohortWorkspacePage({ params }) {
             : { sessionId: course.activeSession.id },
         ),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "Session update failed.");
+      const result = await readJsonResponse(response, "Session update failed.");
       await refresh().catch((refreshError) => {
         setError(`Session updated, but dashboard refresh failed: ${refreshError.message}`);
       });
@@ -158,8 +175,7 @@ export default function CohortWorkspacePage({ params }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, note }),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "Lecturer status update failed.");
+      const result = await readJsonResponse(response, "Lecturer status update failed.");
       await refresh().catch((refreshError) => {
         setError(`Lecturer status updated, but dashboard refresh failed: ${refreshError.message}`);
       });
@@ -186,8 +202,7 @@ export default function CohortWorkspacePage({ params }) {
     setNotice(null);
     try {
       const response = await fetch(`/api/admin/sessions/${session.id}/resend`, { method: "POST" });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "Email resend failed.");
+      const result = await readJsonResponse(response, "Email resend failed.");
       await refresh().catch((refreshError) => {
         setError(`Report resent, but dashboard refresh failed: ${refreshError.message}`);
       });

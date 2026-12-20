@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-const initialForm = { courseId: "", lecturerName: "", title: "End-of-Semester Lecturer Appraisal", minAttendance: "0" };
+const initialForm = { courseId: "", lecturerName: "", title: "End-of-Semester Lecturer Appraisal" };
 const criteria = [
   ["clarity_average", "Clarity"],
   ["punctuality_average", "Punctuality"],
@@ -16,8 +16,22 @@ async function requestJson(url, options = {}) {
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers },
   });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error ?? "The request could not be completed.");
+  const text = await response.text();
+  let body = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
+  if (!response.ok) {
+    const suffix = body?.code ? ` (${body.code})` : "";
+    throw new Error(`${body?.error ?? `The request could not be completed (${response.status}).`}${suffix}`);
+  }
+  if (body === null) {
+    throw new Error("The server returned an empty response.");
+  }
   return body;
 }
 
@@ -74,12 +88,11 @@ export default function EvaluationTools({ auth, cohortId, courses, cohortIsActiv
         body: JSON.stringify({
           ...form,
           courseId: Number(form.courseId),
-          minAttendance: Number(form.minAttendance),
         }),
       });
       setForm(initialForm);
       await loadWindows();
-      setNotice("Evaluation window opened. Copy the student link from its card.");
+      setNotice("Evaluation link created and opened. Copy the student link from its card.");
     } catch (createError) {
       setError(createError.message);
     } finally {
@@ -87,17 +100,21 @@ export default function EvaluationTools({ auth, cohortId, courses, cohortIsActiv
     }
   }
 
-  async function closeWindow(windowId) {
-    if (!window.confirm("Close this evaluation window? Students will no longer be able to submit.")) return;
+  async function toggleWindow(item) {
+    const isOpen = !item.is_open;
+    if (!isOpen && !window.confirm("Close this evaluation link? Students will no longer be able to submit.")) return;
     setBusy(true);
     setError("");
     try {
-      await requestJson(`${baseUrl}/${encodeURIComponent(windowId)}`, { method: "PATCH" });
+      await requestJson(`${baseUrl}/${encodeURIComponent(item.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ isOpen }),
+      });
       await loadWindows();
-      if (selectedWindowId === windowId) await loadDetails(windowId);
-      setNotice("Evaluation window closed.");
-    } catch (closeError) {
-      setError(closeError.message);
+      if (selectedWindowId === item.id) await loadDetails(item.id);
+      setNotice(`Evaluation link ${isOpen ? "opened" : "closed"}.`);
+    } catch (toggleError) {
+      setError(toggleError.message);
     } finally {
       setBusy(false);
     }
@@ -121,7 +138,7 @@ export default function EvaluationTools({ auth, cohortId, courses, cohortIsActiv
       {cohortIsActive && (
         <section className="border border-[#d6dfda] bg-white p-5 sm:p-6">
           <h2 className="text-xl font-semibold">{canViewResults ? "Open lecturer evaluation" : "Manage class evaluation links"}</h2>
-          <p className="mt-1 text-sm text-[#718078]">Students who meet the attendance threshold can submit one anonymous evaluation.</p>
+          <p className="mt-1 text-sm text-[#718078]">Anyone with the persistent link can submit an anonymous evaluation while it is open.</p>
           <form onSubmit={createWindow} className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium">Course
               <select required value={form.courseId} onChange={(event) => {
@@ -137,9 +154,6 @@ export default function EvaluationTools({ auth, cohortId, courses, cohortIsActiv
             <label className="block text-sm font-medium">Evaluation title
               <input required maxLength={160} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} className="mt-1 h-11 w-full border border-[#bdcbc4] px-3 text-sm" />
             </label>
-            <label className="block text-sm font-medium">Minimum course attendance records
-              <input required type="number" min="0" max="500" value={form.minAttendance} onChange={(event) => setForm({ ...form, minAttendance: event.target.value })} className="mt-1 h-11 w-full border border-[#bdcbc4] px-3 text-sm" />
-            </label>
             <div className="sm:col-span-2">
               <button type="submit" disabled={busy || !courses.length} className="min-h-10 bg-[#064e3b] px-4 text-sm font-semibold text-white disabled:opacity-60">
                 {busy ? "Opening..." : "Open evaluation window"}
@@ -152,7 +166,7 @@ export default function EvaluationTools({ auth, cohortId, courses, cohortIsActiv
       <section className="border border-[#d6dfda] bg-white">
         <div className="border-b border-[#e5ebe7] px-5 py-4">
           <h2 className="text-xl font-semibold">Evaluation windows</h2>
-          <p className="mt-1 text-sm text-[#718078]">Response summaries never include receipt hashes, student numbers, or device identifiers.</p>
+          <p className="mt-1 text-sm text-[#718078]">Breakdowns and comments stay hidden until at least 5 responses are received.</p>
         </div>
         {windows.length ? (
           <div className="divide-y divide-[#edf1ee]">
@@ -162,14 +176,21 @@ export default function EvaluationTools({ auth, cohortId, courses, cohortIsActiv
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="font-semibold">{item.title}</h3>
-                      <span className={`px-2 py-1 text-xs font-medium ${item.is_active ? "bg-[#e5f2eb] text-[#23724f]" : "bg-[#eff2f0] text-[#718078]"}`}>{item.is_active ? "Open" : "Closed"}</span>
+                      <span className={`px-2 py-1 text-xs font-medium ${item.is_open ? "bg-[#e5f2eb] text-[#23724f]" : "bg-[#eff2f0] text-[#718078]"}`}>{item.is_open ? "Open" : "Closed"}</span>
                     </div>
                     <p className="mt-1 text-sm text-[#65756e]">{item.course_code} · {item.course_name} · {item.lecturer_name}</p>
-                    {canViewResults && <p className="mt-2 text-sm text-[#41574e]">{item.response_count} responses of {item.eligible_count} eligible · {item.response_rate}% response rate · Overall {item.overall_average ?? "—"}/5</p>}
+                    {canViewResults && (
+                      <p className="mt-2 text-sm text-[#41574e]">
+                        {item.response_count} responses
+                        {item.response_count >= 5 ? ` · Overall ${item.overall_average}/5` : " · Results hidden until 5 responses"}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-3 text-sm">
-                    {canViewResults && <button type="button" onClick={() => loadDetails(item.id)} className="font-medium text-[#245c4b] underline underline-offset-4">View anonymized results</button>}
-                    {item.is_active && <button type="button" disabled={busy} onClick={() => closeWindow(item.id)} className="font-medium text-[#8f3029] underline underline-offset-4 disabled:opacity-50">Close window</button>}
+                    {canViewResults && item.response_count >= 5 && <button type="button" onClick={() => loadDetails(item.id)} className="font-medium text-[#245c4b] underline underline-offset-4">View anonymized results</button>}
+                    <button type="button" disabled={busy} onClick={() => toggleWindow(item)} className="font-medium text-[#8f3029] underline underline-offset-4 disabled:opacity-50">
+                      {item.is_open ? "Close link" : "Open link"}
+                    </button>
                     <button type="button" onClick={() => copyLink(item.id)} className="font-medium text-[#245c4b] underline underline-offset-4">Copy student link</button>
                   </div>
                 </div>
@@ -181,7 +202,13 @@ export default function EvaluationTools({ auth, cohortId, courses, cohortIsActiv
         )}
       </section>
 
-      {details && canViewResults && (
+      {details && canViewResults && !details.resultsAvailable && (
+        <p role="status" className="border-l-4 border-[#c28a20] bg-[#fff8e8] px-4 py-3 text-sm text-[#77520e]">
+          Results and comments remain hidden until at least {details.minimumResponseCount} evaluations have been submitted.
+        </p>
+      )}
+
+      {details?.resultsAvailable && canViewResults && (
         <section className="border border-[#d6dfda] bg-white">
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e5ebe7] p-5">
             <div>
